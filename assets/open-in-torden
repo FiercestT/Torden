@@ -1,0 +1,8 @@
+#!/bin/sh
+# Nautilus runs scripts in the displayed folder, passing the selection as argv.
+set -eu
+case "${NAUTILUS_SCRIPT_CURRENT_URI-file:///}" in file:///*) ;; *) exit 0 ;; esac
+folder=${1:-"$PWD"}
+case "$folder" in /*) ;; *) folder=$PWD/$folder ;; esac
+if [ ! -d "$folder" ]; then folder=${folder%/*}; fi
+exec "$HOME/.local/bin/torden" --working-directory "${folder:-/}"

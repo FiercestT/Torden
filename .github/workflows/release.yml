@@ -1,0 +1,97 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: { contents: read }
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: windows, os: windows-latest }
+          - { target: macos, os: macos-latest }
+          - { target: glibc, os: ubuntu-24.04 }
+          - { target: musl, os: ubuntu-24.04 }
+    runs-on: ${{ matrix.os }}
+    env:
+      TORDEN_RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v7
+        with: { python-version: '3.13' }
+      - if: runner.os != 'macOS'
+        run: python -m pip install --only-binary=":all:" --no-deps --require-hashes -r .github/requirements.txt
+      - if: runner.os == 'Linux'
+        run: echo "ZIG_DIR=$(python -c 'import ziglang; print(ziglang.__path__[0])')" >> "$GITHUB_ENV"
+      - if: matrix.target == 'glibc'
+        name: Prepare the glibc 2.28 toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build squashfs-tools libfontconfig-dev libharfbuzz-dev libfreetype-dev \
+            libx11-dev libxext-dev libxrandr-dev libxfixes-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev \
+            libxkbcommon-dev libwayland-dev libdecor-0-dev wayland-protocols libegl-dev libgl-dev
+          # Use Zig's glibc headers and linker stubs for Torden and SDL. Keep
+          # the host's X11, Wayland and font headers after the target headers.
+          {
+            echo "CC=$ZIG_DIR/zig cc -target x86_64-linux-gnu.2.28 -idirafter /usr/include/x86_64-linux-gnu -idirafter /usr/include"
+            echo "CMAKE_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu"
+            echo "LDFLAGS=-Wl,--strip-debug"
+          } >> "$GITHUB_ENV"
+      - if: matrix.target != 'musl'
+        run: python tools/build.py --package dist
+      - if: matrix.target == 'glibc'
+        name: Test the packaged AppImage on glibc 2.28
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/tests:/tests:ro" almalinux:8 bash -ec '
+            dnf -qy install python39 fontconfig harfbuzz freetype dejavu-sans-mono-fonts
+            test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.28"
+            LD_BIND_NOW=1 python3.9 /tests/check_pty.py /dist/Torden-x86_64.AppImage
+          '
+      - if: matrix.target == 'macos'
+        run: python tests/check_pty.py build/macos/Torden.app
+      - if: matrix.target == 'windows'
+        name: Test mouse capture on an isolated desktop
+        run: python tests/check_mouse.py build/win-x64/Torden.exe
+      - if: matrix.target == 'musl'
+        name: Build and test the musl AppImage on Alpine
+        run: |
+          docker run --rm -v "$PWD:/src" -v "$ZIG_DIR:/opt/zig:ro" -w /src -e TORDEN_RELEASE_TAG alpine:3.25 sh -ec '
+            apk add --no-cache build-base cmake ninja python3 bash font-dejavu squashfs-tools fontconfig-dev freetype-dev harfbuzz-dev \
+              libx11-dev libxext-dev libxrandr-dev libxfixes-dev libxcursor-dev libxi-dev libxscrnsaver-dev libxtst-dev \
+              libxkbcommon-dev wayland-dev wayland-protocols libdecor-dev mesa-dev
+            export PATH=/opt/zig:$PATH
+            python3 tools/build.py --install --package dist
+            python3 tests/check_pty.py "$HOME/.local/bin/torden"
+            python3 tools/build.py --uninstall
+            python3 tests/check_pty.py dist/Torden-x86_64-musl.AppImage
+          '
+      - uses: actions/upload-artifact@v7
+        with:
+          name: torden-${{ matrix.target }}
+          path: dist/*
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { merge-multiple: true }
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -- Torden-Setup.exe Torden-macos-universal.zip Torden-x86_64.AppImage Torden-x86_64-musl.AppImage
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$@"
+          else
+            gh release create "$GITHUB_REF_NAME" "$@" --verify-tag --generate-notes --title "Torden ${GITHUB_REF_NAME#v}"
+          fi

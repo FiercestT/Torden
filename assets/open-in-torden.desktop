@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Service
+Name=Open in Torden
+MimeType=inode/directory;
+Actions=OpenInTorden;
+X-KDE-Protocol=file
+X-KDE-RequiredNumberOfUrls=1
+X-KDE-Priority=TopLevel
+
+[Desktop Action OpenInTorden]
+Name=Open in Torden
+Icon=Torden
+Exec=torden --working-directory %f

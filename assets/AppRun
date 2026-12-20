@@ -1,0 +1,86 @@
+#!/bin/sh
+set -eu
+
+app=${APPDIR:-$(dirname -- "$0")}
+case "${1-}" in
+    --install|--uninstall) ;;
+    *) exec "$app/usr/bin/torden" "$@" ;;
+esac
+
+fail() { echo "Torden: $*" >&2; exit 1; }
+[ "$#" -eq 1 ] || fail "Use --install or --uninstall on its own."
+case "${HOME-}" in /*) ;; *) fail "HOME must be an absolute path." ;; esac
+data=${XDG_DATA_HOME:-"$HOME/.local/share"}
+case "$data" in /*) ;; *) data=$HOME/.local/share ;; esac
+dir=$HOME/.local/lib/torden
+image=$dir/Torden.AppImage
+desktop=dev.torden.terminal.desktop
+command=$HOME/.local/bin/torden
+menu=$data/applications/$desktop
+nautilus="$data/nautilus/scripts/Open in Torden"
+dolphin=$data/kio/servicemenus/$desktop
+marker=$dir/.torden-appimage
+
+points_to() { [ -L "$1" ] && [ "$(readlink -- "$1")" = "$2" ]; }
+if [ -L "$dir" ] || [ -L "$marker" ]; then fail "Refusing to modify a linked installation."; fi
+if [ "$1" = --uninstall ]; then
+    if [ ! -f "$marker" ]; then
+        echo "Torden AppImage is not installed."
+        exit 0
+    fi
+    if points_to "$command" "$image"; then rm -- "$command"; fi
+    if points_to "$menu" "$dir/$desktop"; then rm -- "$menu"; fi
+    if points_to "$nautilus" "$dir/open-in-torden"; then rm -- "$nautilus"; fi
+    if points_to "$dolphin" "$dir/open-in-torden.desktop"; then rm -- "$dolphin"; fi
+    rm -f -- "$image" "$dir/Torden.png" "$dir/$desktop" "$dir/open-in-torden" "$dir/open-in-torden.desktop" "$marker"
+    rmdir --ignore-fail-on-non-empty -- "$dir"
+    echo "Uninstalled Torden. Settings kept."
+    exit 0
+fi
+
+[ -f "${APPIMAGE-}" ] || fail "Run --install from the downloaded AppImage."
+if [ -e "$dir" ] && [ ! -f "$marker" ]; then
+    fail "$dir already exists. Remove the previous installation first."
+fi
+check_link() {
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        points_to "$1" "$2" || fail "Refusing to replace $1."
+    fi
+}
+check_link "$command" "$image"
+check_link "$menu" "$dir/$desktop"
+
+mkdir -p -- "$HOME/.local/lib" "$HOME/.local/bin" "$data/applications"
+tmp=$(mktemp -d "$HOME/.local/lib/.torden.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+install -m 755 -- "$APPIMAGE" "$tmp/Torden.AppImage"
+install -m 644 -- "$app/Torden.png" "$tmp/Torden.png"
+install -m 755 -- "$app/usr/lib/torden/open-in-torden" "$tmp/open-in-torden"
+# Quote the absolute path for desktop sessions without ~/.local/bin on PATH.
+case "$HOME" in *'
+'*) fail "HOME contains a newline." ;; esac
+exe=$(printf '%s' "$image" | sed 's/[\\"$`]/\\&/g; s/\\/\\\\/g; s/%/%%/g')
+desktop_entry() {
+    grep -vE '^(Exec|Icon)=' "$1"
+    printf 'Icon=%s/Torden.png\nExec="%s"%s\n' "$dir" "$exe" "$2"
+}
+desktop_entry "$app/$desktop" "" > "$tmp/$desktop"
+desktop_entry "$app/usr/lib/torden/open-in-torden.desktop" ' --working-directory %f' > "$tmp/open-in-torden.desktop"
+chmod 755 "$tmp/open-in-torden.desktop"
+touch "$tmp/.torden-appimage"
+
+# Replace whole files so running terminals keep using their original image.
+if [ -f "$marker" ]; then
+    for name in Torden.png "$desktop" open-in-torden open-in-torden.desktop Torden.AppImage; do
+        mv -fT -- "$tmp/$name" "$dir/$name"
+    done
+else
+    mv -T -- "$tmp" "$dir"
+fi
+if [ ! -L "$command" ]; then ln -sT -- "$image" "$command"; fi
+if [ ! -L "$menu" ]; then ln -sT -- "$dir/$desktop" "$menu"; fi
+# Existing actions may belong to the user; only create missing links.
+mkdir -p -- "${nautilus%/*}" "${dolphin%/*}"
+if [ ! -e "$nautilus" ] && [ ! -L "$nautilus" ]; then ln -sT -- "$dir/open-in-torden" "$nautilus"; fi
+if [ ! -e "$dolphin" ] && [ ! -L "$dolphin" ]; then ln -sT -- "$dir/open-in-torden.desktop" "$dolphin"; fi
+echo "Installed Torden in $dir. Launch it from the application menu or $command."

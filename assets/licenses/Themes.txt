@@ -1,0 +1,390 @@
+Torden terminal palettes
+========================
+
+The terminal palettes are adapted to Torden's foreground, background, cursor,
+selection and 16 ANSI colors. Some names are shortened or grouped by family.
+Some foreground, cursor and selection colors have been adjusted for legibility.
+
+iTerm2-Color-Schemes, Ghostty palette collection (MIT; see MIT.txt)
+Copyright (c) 2011 to Present Mark Badolato
+https://github.com/mbadolato/iTerm2-Color-Schemes/tree/7f9d67321b596155727a410f5f97533dee450b12
+Individual schemes are credited below. MIT terms are in MIT.txt, Apache 2.0
+terms in Apache-2.0.txt, and Xcode terms in Xcode-ISC.txt.
+Kanagawa Lotus, VS Code Light+, Solarized Osaka Night and Solarized Dark
+use the upstream projects listed here directly.
+
+Alabaster
+  MIT  https://github.com/mkaschenko/iterm2-theme-alabaster
+  Copyright (c) 2018 Nikita Prokopov
+  https://github.com/tonsky/sublime-scheme-alabaster
+
+Andromeda
+  MIT  https://github.com/EliverLara/Andromeda
+  Copyright (c) 2017 <eliverlara@gmail.com>
+
+Atom One Dark
+  MIT  https://github.com/atom/atom/tree/master/packages/one-dark-ui
+  Copyright (c) 2011-2022 GitHub Inc.
+
+Atom One Light
+  MIT  https://github.com/atom/atom/tree/master/packages/one-light-ui
+  Copyright (c) 2011-2022 GitHub Inc.
+
+Aura
+  MIT  https://github.com/daltonmenezes/aura-theme
+  Copyright (c) 2021 - * Dalton Menezes
+
+Ayu Mirage
+  MIT  https://github.com/ayu-theme/vscode-ayu
+  Copyright (c) 2016 Ike Kurghinyan
+
+Bauhaus Dark, Bauhaus Light
+  MIT  https://github.com/dmnsgn/vscode-bauhaus-theme
+  Copyright (C) 2026 Damien Seguin
+
+Black Metal
+  MIT  https://github.com/metalelf0/base16-black-metal-scheme
+  metalelf0; terminal port by nooneknows
+
+CGA
+  MIT  https://github.com/jdhmtl/cga-theme
+  Copyright (c) 2021 John Hodges
+
+Carbonfox, Dawnfox, Duskfox, Nordfox
+  MIT  https://github.com/EdenEast/nightfox.nvim/tree/main/extra
+  Copyright (c) 2021 James Simpson
+
+Catppuccin Frappé, Catppuccin Latte, Catppuccin Macchiato, Catppuccin Mocha
+  MIT  https://github.com/catppuccin/palette
+  Copyright (c) 2021 Catppuccin
+
+Challenger Deep
+  MIT  https://github.com/challenger-deep-theme/vim
+  Copyright (c) 2014 MaxSt
+
+Cobalt Next, Cobalt Next Dark, Cobalt Next Minimal
+  MIT  https://github.com/davidleininger/cobaltnext-vscode
+  Copyright (c) 2017 David Leininger
+
+Dayfox, Nightfox, Terafox
+  MIT  https://github.com/edeneast/nightfox.nvim
+  Copyright (c) 2021 James Simpson
+
+Doom One, Doom Peacock
+  MIT  https://github.com/doomemacs/themes
+  Copyright (c) 2016-2026 Henrik Lissner.
+
+Dracula
+  MIT  https://github.com/dracula/dracula-theme
+  Copyright (c) 2023 Dracula Theme
+
+Embark
+  MIT  https://github.com/embark-theme/vim
+  Copyright (c) 2020 embark-theme
+
+Everblush
+  MIT  https://github.com/Everblush/everblush
+  Copyright (c) 2022 Everblush
+
+Fairyfloss
+  MIT  https://github.com/sailorhg/fairyfloss
+  sailorhg; terminal port by rebecabordini
+
+Flexoki Dark, Flexoki Light
+  MIT  https://github.com/kepano/flexoki
+  Copyright (c) 2023 Steph Ango
+
+Ghostty Dark
+  MIT  https://github.com/ghostty-org/ghostty
+  Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors
+
+GitHub Dark, GitHub Dark Colorblind, GitHub Dark Dimmed, GitHub Dark High Contrast, GitHub Light, GitHub Light Colorblind, GitHub Light High Contrast
+  MIT  https://github.com/primer/github-vscode-theme
+  Copyright (c) 2020 Primer
+
+GitLab Dark, GitLab Dark Grey, GitLab Light
+  MIT  https://github.com/albertorestifo/gitlab-webide-theme
+  Copyright (c) 2022-present GitLab B.V.
+
+Gruber Darker
+  MIT  https://github.com/rexim/gruber-darker-theme
+  Jason Blevins, based on Gruber Dark by John Gruber; port by rexim
+
+Gruvbox Dark, Gruvbox Dark Hard, Gruvbox Light, Gruvbox Light Hard
+  MIT  https://github.com/morhetz/gruvbox/blob/697c00291db857ca0af00ec154e5bd514a79191f/package.json#L6
+  Pavel Pertsev (morhetz)
+
+Horizon, Horizon Bright
+  MIT  https://github.com/jolaleye/horizon-theme-vscode
+  Copyright (c) 2018 Jonathan Olaleye
+
+Hybrid
+  MIT  https://github.com/w0ng/vim-hybrid
+  w0ng; terminal palette by luan
+
+Iceberg Dark, Iceberg Light
+  MIT  https://github.com/cocopon/iceberg.vim
+  Copyright (c) 2014 cocopon <cocopon@me.com>
+
+Kanagawa Dragon, Kanagawa Lotus, Kanagawa Wave
+  MIT  https://github.com/rebelot/kanagawa.nvim
+  Copyright (c) 2021 Tommaso Laurenzi
+
+Kanagawabones, Neobones Dark, Neobones Light, Seoulbones Dark, Seoulbones Light, Zenbones Dark, Zenbones Light, Zenwritten Dark, Zenwritten Light
+  MIT  https://github.com/zenbones-theme/zenbones.nvim
+  Copyright (c) 2022 Michael Chris Lopez
+
+Material, Material Ocean
+  MIT  https://github.com/kaicataldo/material.vim
+  Copyright (c) 2017 Kai Cataldo
+
+Material Darker
+  MIT  https://github.com/mbadolato/iTerm2-Color-Schemes/pull/241
+  Copyright (c) 2011 to Present Mark Badolato and contributors
+
+Matrix
+  MIT  https://github.com/i3d/vim-jimbothemes/tree/2731e2279e627f64c52119ada3e13bbc2e99fabd
+  Copyright (c) 2021 i3d
+
+Melange Dark, Melange Light
+  MIT  https://github.com/savq/melange-nvim
+  Copyright (c) 2021 Sergio Alejandro Vargas
+
+Mellow
+  MIT  https://github.com/mellow-theme/mellow.nvim
+  Copyright (c) 2023 Rohit K Viswanath
+
+Molokai
+  MIT  https://github.com/tomasr/molokai
+  Copyright (c) 2011 Tomas Restrepo
+  Monokai theme copyright Wimer Hazenberg.
+
+Moonfly
+  MIT  https://github.com/bluz71/vim-moonfly-colors
+  Copyright (c) 2017-present vim-moonfly-colors authors
+
+Neovim Dark, Neovim Light
+  Apache-2.0  https://github.com/neovim/neovim/pull/26540
+  Copyright Neovim contributors. All rights reserved.
+
+Night Owlish Light
+  MIT  https://github.com/praveenpuglia/night-owlish-theme
+  Praveen Puglia, based on Night Owl by Sarah Drasner
+
+Nord, Nord Light
+  MIT  https://github.com/nordtheme/iterm2
+  Copyright (c) 2016-present Sven Greb <development@svengreb.de> (https://www.svengreb.de)
+
+One Dark, One Dark Cool, One Dark Darker, One Dark Deep, One Dark Warm, One Dark Warmer, One Light
+  MIT  https://github.com/navarasu/onedark.nvim
+  Copyright (c) 2021 Navarasu
+
+One Half Dark, One Half Light
+  MIT  https://github.com/sonph/onehalf
+  Copyright (c) 2019 Son A. Pham <sp@sonpham.me>
+
+OpenCode Dark, OpenCode Light
+  MIT  https://github.com/sst/opencode
+  Copyright (c) 2025 opencode
+
+Oxocarbon Dark
+  MIT  https://github.com/nyoom-engineering/oxocarbon.nvim
+  Copyright (c) 2022 Riccardo Mazzarini
+
+Penumbra Dark, Penumbra Dark+, Penumbra Dark++, Penumbra Light
+  MIT  https://github.com/nealmckee/penumbra
+  Copyright (c) 2021-2026 Neal McKee
+
+Poimandres, Poimandres Darker, Poimandres Storm, Poimandres White
+  MIT  https://github.com/drcmda/poimandres-theme
+  Copyright (c) 2023 drcmda
+
+Rosé Pine, Rosé Pine Dawn, Rosé Pine Moon
+  MIT  https://github.com/rose-pine/build
+  Copyright (c) mvllow
+
+Selenized Dark, Selenized Light
+  MIT  https://github.com/jan-warchol/selenized
+  Copyright (c) 2021 Jan Warchoł
+
+Seti
+  MIT  https://github.com/jesseweed/seti-syntax
+  Copyright (c) 2014 Jesse Weed
+
+Shades Of Purple
+  MIT  https://github.com/ahmadawais/shades-of-purple-iterm2
+  Ahmad Awais; terminal port by fr3fou
+
+Snazzy
+  MIT  https://github.com/sindresorhus/iterm2-snazzy
+  Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
+
+Snazzy Soft
+  MIT  https://github.com/mbadolato/iTerm2-Color-Schemes/pull/474
+  Copyright (c) 2011 to Present Mark Badolato and contributors
+  Adapted by liby from Snazzy by Sindre Sorhus.
+
+Solarized Dark, Solarized Light
+  MIT  https://github.com/altercation/solarized
+  Copyright (c) 2011 Ethan Schoonover
+
+Solarized Osaka Night
+  Apache-2.0  https://github.com/craftzdog/solarized-osaka.nvim
+  Takuya Matsuyama, based on Solarized by Ethan Schoonover
+
+Sonokai
+  MIT  https://github.com/sainnhe/sonokai
+  Copyright (c) 2020 sainnhe
+
+Spacegray, Spacegray Eighties
+  MIT  https://github.com/SublimeText/Spacegray
+  Copyright (c) 2024 Sublime Text Packages
+
+Spacegray Bright
+  MIT  https://github.com/mbadolato/iTerm2-Color-Schemes/pull/452
+  Copyright (c) 2011 to Present Mark Badolato and contributors
+  Spacegray Bright by nicksay.
+
+Srcery
+  MIT  https://github.com/srcery-colors/srcery-terminal
+  Copyright (c) 2018 Daniel Berg
+  Copyright (c) 2018 Srcery Contributers
+
+Sumi Ink
+  MIT  https://github.com/EldinBegano/sumi-ink
+  Copyright (c) 2026 EldinBegano
+
+Synthwave Everything
+  MIT  https://github.com/robb0wen/synthwave-vscode
+  Copyright (c) 2019 Robb Owen
+
+Tokyo Night, Tokyo Night Day, Tokyo Night Moon, Tokyo Night Storm
+  Apache-2.0  https://github.com/folke/tokyonight.nvim
+  Folke Lemaitre, based on Tokyo Night by enkia
+
+Tomorrow
+  MIT  https://github.com/chriskempson/tomorrow-theme
+  Copyright (C) 2011 [Chris Kempson](https://github.com/chriskempson)
+
+Tomorrow Night, Tomorrow Night Blue, Tomorrow Night Bright, Tomorrow Night Eighties
+  MIT  https://github.com/chriskempson/tomorrow-theme/tree/master/iTerm2
+  Copyright (C) 2011 [Chris Kempson](https://github.com/chriskempson)
+
+VS Code Dark Modern, VS Code Dark+, VS Code Light+
+  MIT  https://github.com/microsoft/vscode
+  Copyright (c) 2015 - present Microsoft Corporation
+
+Vague
+  MIT  https://github.com/vague-theme/vague.nvim
+  Copyright (c) 2024 Alberto Hernandez
+
+Vesper
+  MIT  https://github.com/raunofreiberg/vesper
+  Copyright (c) 2023 Rauno Freiberg
+
+Xcode Dark, Xcode Dark High Contrast, Xcode Light, Xcode Light High Contrast, Xcode WWDC
+  ISC  https://github.com/lunacookies/vim-colors-xcode
+
+Zacess Deep Contrast Dark, Zacess Deep Contrast Light, Zacess High Contrast Dark, Zacess High Contrast Light, Zacess Yellow on Black
+  MIT  https://github.com/zacesshq/themes/blob/main/LICENSE
+  Copyright (c) 2026 Zacess <https://zacess.com>
+
+Base16 and Base24 palettes, adapted for Torden (MIT; see MIT.txt)
+Copyright (c) 2022 Tinted Theming (https://github.com/tinted-theming)
+https://github.com/tinted-theming/schemes/tree/6f92e2d42f1ecff784a7a7b2e1dc9da00a97b8b6
+
+Ashes
+  Jannik Siebert (https://github.com/janniks)
+
+Atelier Cave, Atelier Cave Light, Atelier Dune, Atelier Dune Light, Atelier Forest, Atelier Forest Light, Atelier Seaside, Atelier Seaside Light
+  Bram de Haan (http://atelierbramdehaan.nl)
+
+Ayu Dark, Ayu Light
+  Tinted Theming (https://github.com/tinted-theming), Ayu Theme (https://github.com/ayu-theme)
+
+Bespin
+  Jan T. Sott
+
+Bluloco Dark, Bluloco Light, Firefox Dev, JetBrains Darcula, Monokai Dimmed, Monokai Vivid, Pencil Dark, Pencil Light, Solarized Dark High Contrast
+  FredHappyface (https://github.com/fredHappyface)
+
+Chalk
+  Chris Kempson (http://chriskempson.com)
+
+Classic Dark, Classic Light
+  Jason Heeris (http://heeris.id.au)
+
+Darkmoss
+  Gabriel Avanzi (https://github.com/avanzzzi)
+
+Edge Dark, Edge Light
+  cjayross (https://github.com/cjayross), Tinted Theming (https://github.com/tinted-theming)
+
+Espresso
+  Unknown. Maintained by Alex Mirrington (https://github.com/alexmirrington)
+
+Everforest Dark Hard, Everforest Dark Medium, Everforest Dark Soft
+  Sainnhe Park (https://github.com/sainnhe)
+
+Everforest Light Hard, Everforest Light Medium, Everforest Light Soft
+  Márcio Sobel (https://github.com/marciosobel)
+
+Gotham
+  Andrea Leopardi (arranged by Brett Jones)
+
+Grayscale Dark, Grayscale Light
+  Alexandre Gavioli (https://github.com/Alexx2/)
+
+Gruvbox Dark Soft, Gruvbox Light Soft
+  Dawid Kurek (dawikur@gmail.com), morhetz (https://github.com/morhetz/gruvbox)
+
+Gruvbox Material Dark, Gruvbox Material Dark Hard, Gruvbox Material Dark Soft, Gruvbox Material Light, Gruvbox Material Light Hard, Gruvbox Material Light Soft
+  Mayush Kumar (https://github.com/MayushKumar), sainnhe (https://github.com/sainnhe/gruvbox-material-vscode)
+
+Hardhacker
+  fe2-Nyxar, based on the https://github.com/hardhackerlabs
+
+Material Lighter, Material Palenight
+  Nate Peterson
+
+Material Vivid
+  joshyrobot
+
+Monokai
+  Wimer Hazenberg (http://www.monokai.nl)
+
+Moonlight
+  Jeremy Swinarton (https://github.com/jswinarton)
+
+Oceanic Next
+  https://github.com/voronianski/oceanic-next-color-scheme
+
+Outrun Dark
+  Hugo Delahousse (http://github.com/hugodelahousse/)
+
+Oxocarbon Light
+  shaunsingh/IBM, Tinted Theming (https://github.com/tinted-theming)
+
+PaperColor Dark, PaperColor Light
+  Jon Leopard (http://github.com/jonleopard), Tinted Theming (https://github.com/tinted-theming), based on PaperColor Theme (https://github.com/NLKNguyen/papercolor-theme)
+
+Railscasts
+  Ryan Bates (http://railscasts.com)
+
+Selenized Black, Selenized White
+  Jan Warchol (https://github.com/jan-warchol/selenized) / adapted to base16 by ali
+
+Spacemacs
+  Nasser Alshammari (https://github.com/nashamri/spacemacs-theme)
+
+Synth Midnight Dark, Synth Midnight Light
+  Michaël Ball (http://github.com/michael-ball/)
+
+Twilight
+  David Hart (https://github.com/hartbit)
+
+Windows 10, Windows 95, Windows High Contrast, Windows High Contrast Light
+  Fergus Collins (https://github.com/ferguscollins)
+
+Zenburn
+  elnawe

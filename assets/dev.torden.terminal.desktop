@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Torden
+Comment=Native terminal emulator
+Exec=torden
+Icon=Torden
+Terminal=false
+Categories=System;TerminalEmulator;

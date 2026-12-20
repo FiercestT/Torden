@@ -1,0 +1,23 @@
+#include <windows.h>
+1 ICON "../assets/Torden.ico"
+1 VERSIONINFO
+FILEVERSION TORDEN_VERSION_MAJOR,TORDEN_VERSION_MINOR,TORDEN_VERSION_PATCH,0
+PRODUCTVERSION TORDEN_VERSION_MAJOR,TORDEN_VERSION_MINOR,TORDEN_VERSION_PATCH,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "ProductName", "Torden"
+            VALUE "FileDescription", "Torden Terminal"
+            VALUE "FileVersion", TORDEN_VERSION
+            VALUE "ProductVersion", TORDEN_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

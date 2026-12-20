@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>AMDocumentVersion</key><string>2</string>
+    <key>actions</key>
+    <array>
+        <dict>
+            <key>action</key>
+            <dict>
+                <key>AMAccepts</key>
+                <dict>
+                    <key>Container</key><string>List</string>
+                    <key>Optional</key><true/>
+                    <key>Types</key><array><string>com.apple.cocoa.string</string></array>
+                </dict>
+                <key>AMProvides</key>
+                <dict>
+                    <key>Container</key><string>List</string>
+                    <key>Types</key><array><string>com.apple.cocoa.string</string></array>
+                </dict>
+                <key>ActionBundlePath</key><string>/System/Library/Automator/Run Shell Script.action</string>
+                <key>ActionName</key><string>Run Shell Script</string>
+                <key>BundleIdentifier</key><string>com.apple.RunShellScript</string>
+                <key>Class Name</key><string>RunShellScriptAction</string>
+                <key>UUID</key><string>64119580-39B1-4412-B332-90DF63542A6D</string>
+                <key>InputUUID</key><string>DF511540-B911-47FB-96F1-9A343F7A2356</string>
+                <key>OutputUUID</key><string>3A65FC6A-B09D-42A5-87C8-C6D823B9843C</string>
+                <key>ActionParameters</key>
+                <dict>
+                    <key>inputMethod</key><integer>1</integer>
+                    <key>shell</key><string>/bin/sh</string>
+                    <key>COMMAND_STRING</key>
+                    <string>test -d "$1" &amp;&amp; exec /usr/bin/open -n -b dev.torden.terminal --args --working-directory "$1"</string>
+                </dict>
+            </dict>
+        </dict>
+    </array>
+    <key>connectors</key><dict/>
+    <key>workflowMetaData</key>
+    <dict>
+        <key>workflowTypeIdentifier</key><string>com.apple.Automator.servicesMenu</string>
+        <key>serviceApplicationBundleID</key><string>com.apple.finder</string>
+        <key>serviceApplicationPath</key><string>/System/Library/CoreServices/Finder.app</string>
+        <key>serviceInputTypeIdentifier</key><string>com.apple.Automator.fileSystemObject.folder</string>
+        <key>serviceOutputTypeIdentifier</key><string>com.apple.Automator.nothing</string>
+        <key>serviceProcessesInput</key><false/>
+        <key>useAutomaticInputType</key><false/>
+    </dict>
+</dict>
+</plist>

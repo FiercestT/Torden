@@ -1,0 +1,138 @@
+--- a/src/video/wayland/SDL_waylandframebuffer.c
++++ b/src/video/wayland/SDL_waylandframebuffer.c
+@@ -39,15 +39,17 @@
+ {
+     struct wl_buffer *wl_buffer;
+     void *mem;
+     bool busy;
++    SDL_Rect stale[16];
++    int count;
+ } Wayland_Buffer;
+
+ struct Wayland_Framebuffer
+ {
+     Wayland_Buffer buffer[BUFFER_COUNT];
+     Wayland_SHMPool *pool;
+-    void *pixels;
++    Wayland_Buffer *drawing;
+     struct wp_presentation_feedback *feedback;
+     Uint64 last_presentation_time;
+     Uint32 refresh;
+ };
+@@ -215,8 +217,7 @@
+-    framebuffer->pixels = SDL_malloc(w * h * 4);
+-    if (!framebuffer->pixels) {
++    if (w <= 0 || h <= 0 || w > (SDL_MAX_SINT32 - 15) / (4 * BUFFER_COUNT) / h) {
+         goto failed;
+     }
+
+     framebuffer->pool = Wayland_AllocSHMPool(w * h * 4 * BUFFER_COUNT);
+     if (!framebuffer->pool) {
+         goto failed;
+@@ -238,2 +239,5 @@
+         framebuffer->buffer[i].wl_buffer = Wayland_AllocBufferFromPool(framebuffer->pool, w, h, &framebuffer->buffer[i].mem);
++        if (!framebuffer->buffer[i].wl_buffer) {
++            goto failed;
++        }
+
+@@ -246,3 +250,4 @@
+     *format = SDL_PIXELFORMAT_ARGB8888;
+-    *pixels = framebuffer->pixels;
++    framebuffer->drawing = &framebuffer->buffer[0];
++    *pixels = framebuffer->drawing->mem;
+     *pitch = w * 4;
+@@ -261,3 +266,2 @@
+     Wayland_ReleaseSHMPool(framebuffer->pool);
+-    SDL_free(framebuffer->pixels);
+     SDL_free(framebuffer);
+@@ -274,2 +278,3 @@
+-    int w, h;
+-    SDL_GetWindowSizeInPixels(window, &w, &h);
++    SDL_Surface *surface = window->surface;
++    SDL_Rect bounds = { 0, 0, surface->w, surface->h };
++    Wayland_Buffer *buffer = framebuffer->drawing;
+@@ -291,24 +296,1 @@
+-    // Find a free buffer.
+-    Wayland_Buffer *buffer = NULL;
+-    while (!buffer) {
+-        for (int i = 0; i < BUFFER_COUNT; ++i) {
+-            if (!framebuffer->buffer[i].busy) {
+-                buffer = &framebuffer->buffer[i];
+-                break;
+-            }
+-        }
+-
+-        if (buffer) {
+-            break;
+-        }
+-
+-        // If there are no free buffers, wait for a buffer release event.
+-        if (WAYLAND_wl_display_dispatch_queue(viddata->display, wind->presentation.queue) < 0) {
+-            return false;
+-        }
+-    }
+-
+-    // Copy the image data.
+-    SDL_memcpy(buffer->mem, framebuffer->pixels, w * h * 4);
+-
+     // Legacy synchronization that waits for the frame callback.
+@@ -323,4 +305,23 @@
+-    if (wl_surface_get_version(wind->surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION) {
+-        wl_surface_damage_buffer(wind->surface, 0, 0, SDL_MAX_SINT32, SDL_MAX_SINT32);
+-    } else {
++    // Torden: draw straight into SHM. Remember changes missed by each other
++    // buffer, including those still in use by the compositor.
++    const bool damage_buffer = wl_surface_get_version(wind->surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION;
++    for (int i = 0; i < numrects; ++i) {
++        SDL_Rect r;
++        if (!SDL_GetRectIntersection(&bounds, &rects[i], &r)) {
++            continue;
++        }
++        if (damage_buffer) {
++            wl_surface_damage_buffer(wind->surface, r.x, r.y, r.w, r.h);
++        }
++        for (int j = 0; j < BUFFER_COUNT; ++j) {
++            Wayland_Buffer *b = &framebuffer->buffer[j];
++            if (b == buffer) continue;
++            if (b->count && (b->count == SDL_arraysize(b->stale) || SDL_HasRectIntersection(&b->stale[b->count-1], &r))) {
++                SDL_GetRectUnion(&b->stale[b->count-1], &r, &b->stale[b->count-1]);
++            } else {
++                b->stale[b->count++] = r;
++            }
++        }
++    }
++    if (!damage_buffer) {
+         wl_surface_damage(wind->surface, 0, 0, SDL_MAX_SINT32, SDL_MAX_SINT32);
+@@ -369,6 +370,27 @@
+     WAYLAND_wl_display_flush(viddata->display);
+
+-    return true;
++    // Only expose writable pixels after wl_buffer.release. The compositor
++    // reads the submitted frame, so it is safe to read from it here too.
++    for (;;) {
++        for (int i = 0; i < BUFFER_COUNT; ++i) {
++            Wayland_Buffer *next = &framebuffer->buffer[i];
++            if (next->busy) continue;
++            for (int j = 0; j < next->count; ++j) {
++                SDL_Rect r = next->stale[j];
++                for (int y = r.y; y < r.y + r.h; ++y) {
++                    int offset = y * surface->pitch + r.x * 4;
++                    SDL_memcpy((Uint8 *)next->mem + offset, (Uint8 *)buffer->mem + offset, r.w * 4);
++                }
++            }
++            next->count = 0;
++            framebuffer->drawing = next;
++            surface->pixels = next->mem;
++            return true;
++        }
++        if (WAYLAND_wl_display_dispatch_queue(viddata->display, wind->presentation.queue) < 0) {
++            return false;
++        }
++    }
+ }
+
+ void Wayland_DestroyWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window)
+@@ -392,3 +414,2 @@
+     Wayland_ReleaseSHMPool(framebuffer->pool);
+-    SDL_free(framebuffer->pixels);
+     SDL_free(framebuffer);
