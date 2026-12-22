@@ -59,7 +59,12 @@ def toolchain(target):
         if HOST != "linux":
             raise SystemExit("The Linux target requires Linux or WSL.")
         if (prefix / "usr").is_dir():
-            options.append(f"-DCMAKE_PREFIX_PATH={prefix / 'usr'}")
+            usr = prefix / "usr"
+            options.append(f"-DCMAKE_PREFIX_PATH={usr}")
+            os.environ["PATH"] = str(usr / "bin") + os.pathsep + os.environ["PATH"]
+            pkg = [usr / "share/pkgconfig", *sorted((usr / "lib").glob("*/pkgconfig"))]
+            os.environ["PKG_CONFIG_PATH"] = os.pathsep.join(
+                [str(p) for p in pkg if p.is_dir()] + [os.getenv("PKG_CONFIG_PATH", "")])
     elif HOST == "linux":
         # Optional local LLVM/macOS SDK, outside the source tree.
         os.environ["PATH"] = str(prefix / "bin") + os.pathsep + os.environ["PATH"]
@@ -424,6 +429,15 @@ def build(target, archives, do_install=False):
         if target == "macos" and (output / "Torden.app").exists():
             shutil.rmtree(output / "Torden.app")
         shutil.copytree(stage, output, symlinks=True, dirs_exist_ok=True, copy_function=copy_file)
+        # Drop the previous runtime when rebuilding a 1.0.0 checkout in place.
+        if target != "macos":
+            for name in ("SDL3.dll" if target == "windows" else "libSDL3.so.0", "licenses/SDL.txt"):
+                obsolete = output / name
+                if not linked(obsolete.parent):
+                    try:
+                        obsolete.unlink(missing_ok=True)
+                    except PermissionError as error:
+                        move_running(obsolete, error)
         print(f"Built {output}", flush=True)
         if do_install:
             install(stage)

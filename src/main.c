@@ -1,138 +1,64 @@
 #include "torden.h"
-#include <SDL3/SDL_main.h>
+#include <stdarg.h>
 #ifdef _WIN32
 #include <windows.h>
+#include <shellapi.h>
+#else
+#include <sys/stat.h>
 #endif
 
-static SDL_HitTestResult SDLCALL hit_test(SDL_Window *window, const SDL_Point *point, void *ctx)
+static char error[1024];
+
+bool app_error(const char *format, ...)
 {
-    App *a = ctx;
-    float density = SDL_GetWindowPixelDensity(window);
-    int x = (int)(point->x*density), y = (int)(point->y*density);
-    if (!(SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED)) {
-        int edge = px(a,4);
-        bool left = x < edge, right = x >= a->width-edge;
-        if (y < edge) return left ? SDL_HITTEST_RESIZE_TOPLEFT :
-            right ? SDL_HITTEST_RESIZE_TOPRIGHT : SDL_HITTEST_RESIZE_TOP;
-        if (y >= a->height-edge) return left ? SDL_HITTEST_RESIZE_BOTTOMLEFT :
-            right ? SDL_HITTEST_RESIZE_BOTTOMRIGHT : SDL_HITTEST_RESIZE_BOTTOM;
-        if (left) return SDL_HITTEST_RESIZE_LEFT;
-        if (right) return SDL_HITTEST_RESIZE_RIGHT;
-    }
-    if (y < content_y(a,0) && x < a->width - HEADER_BUTTONS*px(a,HEADER_BUTTON_WIDTH))
-        return SDL_HITTEST_DRAGGABLE;
-    return SDL_HITTEST_NORMAL;
+    va_list args;
+    va_start(args,format);
+    vsnprintf(error,sizeof(error),format,args);
+    va_end(args);
+    return false;
 }
 
-static void set_window_scale(App *a, float scale)
+static fj_hit hit_test(fj_window *window, int x, int y, void *user)
 {
-    a->scale = scale;
-    float units = scale / SDL_GetWindowPixelDensity(a->window);
-    SDL_SetWindowMinimumSize(a->window,(int)(400*units),(int)(260*units));
-}
-
-static bool init(App *a, const char *directory)
-{
-#ifdef _WIN32
-    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-#endif
-    SDL_SetAppMetadata("Torden",TORDEN_VERSION,"dev.torden.terminal");
-    SDL_SetHint(SDL_HINT_MOUSE_AUTO_CAPTURE,"0");
-    SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH,"1");
-#ifdef __linux__
-    // Torden draws its own title bar. Skip libdecor and its GTK plugin on Wayland.
-    SDL_SetHintWithPriority(SDL_HINT_VIDEO_WAYLAND_ALLOW_LIBDECOR,"0",SDL_HINT_DEFAULT);
-#endif
-    if (!SDL_Init(SDL_INIT_VIDEO)) return false;
-    if (directory) {
-        SDL_PathInfo info;
-        if (!SDL_GetPathInfo(directory,&info) || info.type != SDL_PATHTYPE_DIRECTORY)
-            return SDL_SetError("Cannot open folder: %s",directory);
-    }
-    system_shells(&a->shells);
-    if (!a->shells.count) return SDL_SetError("No usable shell was found.");
-    if (!fonts_init(a)) return false;
-    settings_load(a);
-    SDL_Rect area;
-    if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(),&area) && area.w > 0 && area.h > 0) {
-        a->normal_w = SDL_min(a->normal_w,area.w);
-        a->normal_h = SDL_min(a->normal_h,area.h);
-    }
-    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_BORDERLESS |
-                            SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    if (a->maximized) flags |= SDL_WINDOW_MAXIMIZED;
-    a->window = SDL_CreateWindow("Torden",a->normal_w,a->normal_h,flags);
-    if (!a->window) return false;
-    // X11 can present a CPU framebuffer directly but may default to a texture.
-    if (!SDL_strcmp(SDL_GetCurrentVideoDriver(),"x11"))
-        SDL_SetHintWithPriority(SDL_HINT_FRAMEBUFFER_ACCELERATION,"0",SDL_HINT_DEFAULT);
-    const char *driver = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
-    if (!driver || !*driver) a->renderer = SDL_CreateRenderer(a->window,SDL_SOFTWARE_RENDERER);
-    if (!a->renderer) a->renderer = SDL_CreateRenderer(a->window,NULL);
-    if (!a->renderer) return false;
-    int vsync = 0;
-    a->surface = !SDL_strcmp(SDL_GetRendererName(a->renderer),SDL_SOFTWARE_RENDERER) &&
-                 SDL_WindowHasSurface(a->window) && SDL_GetRenderVSync(a->renderer,&vsync) && !vsync;
-    set_window_scale(a,SDL_max(1.f,SDL_GetWindowDisplayScale(a->window)));
-    SDL_Surface *icon = read_icon();
-    if (!icon) return SDL_SetError("Torden.png could not be loaded.");
-    SDL_SetWindowIcon(a->window,icon);
-    // Reduce in steps to retain the diagonal edges at title-bar scale.
-    while (icon->w > 16) {
-        SDL_Surface *small = SDL_ScaleSurface(icon,icon->w/2,icon->h/2,SDL_SCALEMODE_LINEAR);
-        if (!small) break;
-        SDL_DestroySurface(icon);
-        icon = small;
-    }
-    a->logo = SDL_CreateTextureFromSurface(a->renderer,icon);
-    SDL_DestroySurface(icon);
-    if (!a->logo) return false;
-    a->arrow = SDL_GetDefaultCursor();
-    a->ibeam = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
-    SDL_GetWindowSizeInPixels(a->window,&a->width,&a->height);
-    if (!font_select(a,a->fonts.current,a->fonts.size) && !font_select(a,0,12))
-        return SDL_SetError("Cannot load JetBrains Mono.");
-    if (!terminal_init(a)) return false;
-    SDL_SetWindowHitTest(a->window,hit_test,a);
-    host_window(a);
-    a->shells.active = shell_index(&a->shells);
-    if (!pty_open(grid_size(a),&a->shells.items[a->shells.active],directory)) return false;
-    a->running = a->dirty = true;
-    SDL_ShowWindow(a->window);
-    SDL_StartTextInput(a->window);
-    return true;
+    App *a = user;
+    if (a->notice) return FJ_CLIENT;
+    fj_size size = fj_get_size(window);
+    int edge = px(a,4);
+    bool left = x < edge, right = x >= size.pixel_width-edge;
+    if (y < edge) return left ? FJ_TOP_LEFT : right ? FJ_TOP_RIGHT : FJ_TOP;
+    if (y >= size.pixel_height-edge) return left ? FJ_BOTTOM_LEFT : right ? FJ_BOTTOM_RIGHT : FJ_BOTTOM;
+    if (left) return FJ_LEFT;
+    if (right) return FJ_RIGHT;
+    if (y < content_y(a,0) && x < size.pixel_width - HEADER_BUTTONS*px(a,HEADER_BUTTON_WIDTH))
+        return FJ_DRAG;
+    return FJ_CLIENT;
 }
 
 static void update_pointer(App *a)
 {
-    // Mouse-aware programs own the interaction; the I-beam is for local
-    // text selection. Re-evaluate on mode changes even if the mouse is still.
-    SDL_Cursor *cursor = a->arrow;
-    if (a->my >= content_y(a,0) && !a->settings.open) {
+    bool text = a->my >= content_y(a,0) && !a->settings.open && !a->notice;
+    if (text) {
         bool tracking = false;
-        GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
-        GhosttyMouseShape shape = GHOSTTY_MOUSE_SHAPE_TEXT;
         ghostty_terminal_get(a->term.vt,GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING,&tracking);
-        if (!tracking && (a->term.hover.len || a->term.hover.pending)) a->term.hover = (Hover){0};
-        ghostty_terminal_get(a->term.vt,GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN,&screen);
-        ghostty_terminal_get(a->term.vt,GHOSTTY_TERMINAL_DATA_MOUSE_SHAPE,&shape);
-        if (a->term.selecting || (SDL_GetModState() & SDL_KMOD_SHIFT) ||
-            (!tracking && screen == GHOSTTY_TERMINAL_SCREEN_PRIMARY && shape == GHOSTTY_MOUSE_SHAPE_TEXT))
-            cursor = a->ibeam;
+        text = !tracking || (a->term.mods & FJ_SHIFT);
+        if (text) a->term.hover = (Hover){0};
     }
-    if (cursor && SDL_GetCursor() != cursor) SDL_SetCursor(cursor);
+    fj_set_cursor(a->window,text ? FJ_IBEAM : FJ_ARROW);
 }
 
-static void sync_window_size(App *a)
+static void sync_size(App *a)
 {
-    int w, h;
-    if (!SDL_GetWindowSizeInPixels(a->window,&w,&h) || w <= 0 || h <= 0) return;
-    float scale = SDL_max(1.f,SDL_GetWindowDisplayScale(a->window));
-    if (w == a->width && h == a->height && scale == a->scale) return;
-    a->width = w;
-    a->height = h;
+    fj_size size = fj_get_size(a->window);
+    if (fj_get_state(a->window) == FJ_NORMAL) {
+        a->normal_w = size.width;
+        a->normal_h = size.height;
+    }
+    float scale = MAX(1.f,size.scale);
+    if (a->width == size.pixel_width && a->height == size.pixel_height && a->scale == scale) return;
+    a->width = size.pixel_width;
+    a->height = size.pixel_height;
     if (scale != a->scale) {
-        set_window_scale(a,scale);
+        a->scale = scale;
         if (font_select(a,a->fonts.current,a->fonts.size)) return;
     }
     terminal_resize(a);
@@ -141,168 +67,244 @@ static void sync_window_size(App *a)
 static void present(App *a, bool bulk)
 {
     if (!a->dirty || !a->running) return;
-    // Coalesce intermediate repaints during output floods. Interactive
-    // echoes, live resizes and the first quiet interval bypass this limit.
-    Uint64 now = SDL_GetTicks();
-    if (bulk && now - a->term.last_present < 8) return;
-    if (terminal_mode(a,GHOSTTY_MODE_SYNCHRONIZED_OUTPUT)) {
+    uint64_t now = ticks();
+#ifdef __linux__
+    // Avoid submitting a partial screen while the PTY is still filling it.
+    // Keep processing events; a quiet poll or input ends the batch early.
+    if (bulk && !a->term.clear_until_ns && now >= a->term.input_until && !a->term.sync_start) {
+        if (!a->term.bulk_until) a->term.bulk_until = now + 12;
+        if (now < a->term.bulk_until && !terminal_mode(a,GHOSTTY_MODE_SYNCHRONIZED_OUTPUT)) return;
+    }
+    a->term.bulk_until = 0;
+#endif
+    // During continuous output, give the next few milliseconds of input
+    // feedback a shorter frame interval. A synchronized update still wins.
+    uint64_t interval = now < a->term.input_until ? 2 : 8;
+    if (bulk && !a->term.clear_until_ns && now - a->term.last_present < interval) return;
+    bool synchronized = terminal_mode(a,GHOSTTY_MODE_SYNCHRONIZED_OUTPUT);
+    if (synchronized) {
         if (!a->term.sync_start) a->term.sync_start = now;
-        if (now-a->term.sync_start < 150) return;
-    } else a->term.sync_start = 0;
+        if (now - a->term.sync_start < 150) return;
+    }
     draw_frame(a);
-    a->term.last_present = SDL_GetTicks();
+    if (!synchronized) a->term.sync_start = 0;
+    if (!a->term.clear_until_ns) a->term.last_present = ticks();
 }
 
-// Windows and Cocoa run their own modal loops during live resizing.
-// SDL sends live exposes on the main thread before polling can resume.
-static bool SDLCALL live_resize(void *ctx, SDL_Event *event)
+static void live_resize(fj_window *window, void *user)
 {
-    if (event->type != SDL_EVENT_WINDOW_EXPOSED || event->window.data1 != 1) return true;
-    App *a = ctx;
-    if (!a->running || event->window.windowID != SDL_GetWindowID(a->window)) return true;
-    a->term.grid.valid = false;
-    a->dirty = true;
-    sync_window_size(a);
-    pty_drain(a);
+    (void)window;
+    App *a = user;
+    if (!a->running) return;
+    sync_size(a);
+    pty_drain(a,false);
     present(a,false);
+}
+
+static bool init(App *a, const char *directory)
+{
+    const char *driver = getenv("FJORD_BACKEND");
+    fj_backend backend = FJ_AUTO;
+    if (driver && *driver) {
+        if (!strcmp(driver,"x11")) backend = FJ_X11;
+        else if (!strcmp(driver,"wayland")) backend = FJ_WAYLAND;
+        else if (!strcmp(driver,"memory")) backend = FJ_MEMORY;
+        else if (strcmp(driver,"auto")) return app_error("Unknown FJORD_BACKEND: %s",driver);
+    }
+    a->events = fj_open(backend,"dev.torden.terminal");
+    if (!a->events) return app_error("%s",fj_error());
+    if (directory) {
+#ifdef _WIN32
+        wchar_t path[32768];
+        DWORD attr = MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,directory,-1,path,COUNT(path)) ?
+                     GetFileAttributesW(path) : INVALID_FILE_ATTRIBUTES;
+        if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY))
+#else
+        struct stat st;
+        if (stat(directory,&st) || !S_ISDIR(st.st_mode))
+#endif
+            return app_error("Cannot open folder: %s",directory);
+    }
+    system_shells(&a->shells);
+    if (!a->shells.count) return app_error("No usable shell was found.");
+    if (!fonts_init(a)) return false;
+    settings_load(a);
+    a->scale = 1;
+    a->header_hover = -1;
+    a->window = fj_create(a->events,&(fj_window_desc){
+        .title = "Torden", .width = a->normal_w, .height = a->normal_h,
+        .min_width = 400, .min_height = 260,
+        .flags = FJ_BORDERLESS | FJ_HIDDEN | (a->maximized ? FJ_START_MAXIMIZED : 0),
+        .hit_test = hit_test, .live_resize = live_resize, .user = a
+    });
+    if (!a->window) return app_error("%s",fj_error());
+    a->logo = read_icon();
+    if (!a->logo) return app_error("Torden.png could not be loaded.");
+    if (fj_driver(a->events) != FJ_WAYLAND && fj_driver(a->events) != FJ_MEMORY)
+        fj_set_icon(a->window,a->logo);
+    fj_size size = fj_get_size(a->window);
+    a->width = size.pixel_width;
+    a->height = size.pixel_height;
+    a->scale = MAX(1.f,size.scale);
+    if (!font_select(a,a->fonts.current,a->fonts.size) && !font_select(a,0,12))
+        return app_error("Cannot load JetBrains Mono.");
+    if (!terminal_init(a)) return false;
+    a->shells.active = shell_index(&a->shells);
+    if (!pty_open(a->events,grid_size(a),&a->shells.items[a->shells.active],directory)) return false;
+    a->running = a->dirty = true;
+    fj_show(a->window,true);
     return true;
 }
 
-static void handle(App *a, SDL_Event *e)
+static void handle(App *a, const fj_event *e)
 {
     switch (e->type) {
-    case SDL_EVENT_QUIT:
-    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+    case FJ_CLOSE:
         a->running = false;
         return;
-    case SDL_EVENT_USER: return;
-    case SDL_EVENT_USER+1:
-        terminal_cancel_drag(a);
-        return;
+    case FJ_WAKE:
 #ifndef _WIN32
-    case SDL_EVENT_USER+2:
         collect_shells(&a->shells);
         if (a->settings.open) a->dirty = true;
-        return;
 #endif
-    case SDL_EVENT_WINDOW_FOCUS_LOST:
-    case SDL_EVENT_WINDOW_MINIMIZED:
+        return;
+    case FJ_CAPTURE_LOST:
+        terminal_cancel_drag(a);
+        return;
+    case FJ_FOCUS_OUT:
         terminal_cancel_drag(a);
         terminal_focus(a,false);
+        a->term.mods = 0;
         a->shortcuts = (ShortcutState){0};
         a->settings = (Settings){0};
-        a->dirty = true;
+        a->paste_requested = false;
+        dismiss_notice(a);
         return;
-    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+    case FJ_FOCUS_IN:
         terminal_focus(a,true);
         return;
-    case SDL_EVENT_WINDOW_RESIZED:
-        if (!(SDL_GetWindowFlags(a->window) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_FULLSCREEN))) {
-            a->normal_w = e->window.data1;
-            a->normal_h = e->window.data2;
-        }
-        return;
-    case SDL_EVENT_WINDOW_RESTORED:
-    case SDL_EVENT_WINDOW_MAXIMIZED:
-        a->maximized = e->type == SDL_EVENT_WINDOW_MAXIMIZED;
-        SDL_FALLTHROUGH;
-    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
-        sync_window_size(a);
-        SDL_FALLTHROUGH;
-    case SDL_EVENT_RENDER_TARGETS_RESET:
-    case SDL_EVENT_RENDER_DEVICE_RESET:
-    case SDL_EVENT_WINDOW_EXPOSED:
+    case FJ_STATE:
+        if (e->state != FJ_MINIMIZED) a->maximized = e->state == FJ_MAXIMIZED;
         a->term.grid.valid = false;
         a->dirty = true;
         return;
-    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+    case FJ_RESIZE:
+        sync_size(a);
+        a->term.grid.valid = false;
+        a->dirty = true;
+        return;
+    case FJ_EXPOSE:
+        a->term.grid.valid = false;
+        a->dirty = true;
+        return;
+    case FJ_MOUSE_LEAVE:
         a->term.hover = (Hover){0};
         a->mx = a->my = -1;
         if (a->header_hover >= 0 || a->settings.open) a->dirty = true;
         return;
-    case SDL_EVENT_MOUSE_MOTION:
-    case SDL_EVENT_MOUSE_BUTTON_UP:
-    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
-        SDL_ConvertEventToRenderCoordinates(a->renderer,e);
-        bool move = e->type == SDL_EVENT_MOUSE_MOTION;
-        if (!move) a->shortcuts.tap = SDL_SCANCODE_UNKNOWN;
-        int h = content_y(a,0);
-        a->mx = (int)(move ? e->motion.x : e->button.x);
-        a->my = (int)(move ? e->motion.y : e->button.y);
-        int button = a->my < h ? header_action(a) : -1;
-        if (button != a->header_hover || (a->my < h && a->settings.open && a->settings.hover != FIELD_COUNT))
-            a->dirty = true;
-        if (a->my < h && !a->term.selecting && !a->term.sent_button) {
-            a->term.hover = (Hover){0};
-            if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN && e->button.button == SDL_BUTTON_LEFT)
-                header_click(a,button);
-            return;
-        }
-        break;
-    }
-    case SDL_EVENT_TEXT_EDITING:
-        a->shortcuts.tap = SDL_SCANCODE_UNKNOWN;
+    case FJ_EDIT:
+        a->shortcuts.tap = FJ_SCAN_UNKNOWN;
         a->shortcuts.text = 0;
         return;
-    case SDL_EVENT_MOUSE_WHEEL:
-        a->shortcuts.tap = SDL_SCANCODE_UNKNOWN;
-        break;
-    case SDL_EVENT_KEY_DOWN:
-    case SDL_EVENT_KEY_UP:
-    case SDL_EVENT_TEXT_INPUT:
-        break;
-    default: return;
+    case FJ_CLIPBOARD:
+        if (!a->settings.open && !a->notice) terminal_input(a,e);
+        a->paste_requested = false;
+        return;
+    default: break;
+    }
+    if (a->notice) { handle_notice(a,e); return; }
+    a->term.mods = e->mods;
+    if (e->type >= FJ_MOUSE_MOVE && e->type <= FJ_WHEEL) {
+        if (e->type != FJ_MOUSE_MOVE) a->shortcuts.tap = FJ_SCAN_UNKNOWN;
+        a->mx = e->mouse.x;
+        a->my = e->mouse.y;
+        int button = header_action(a);
+        if (button != a->header_hover) a->dirty = true;
+        if (a->my < content_y(a,0) && !a->term.selecting && !a->term.sent_button) {
+            a->term.hover = (Hover){0};
+            if (e->type == FJ_MOUSE_DOWN && e->mouse.button == FJ_BUTTON_LEFT) header_click(a,button);
+            return;
+        }
     }
 #ifdef __APPLE__
-    if (e->type == SDL_EVENT_KEY_DOWN && (e->key.mod & SDL_KMOD_GUI) &&
-        (e->key.key == SDLK_W || e->key.key == SDLK_Q)) {
+    if (e->type == FJ_KEY_DOWN && (e->key.mods & FJ_SUPER) && (e->key.key == 'w' || e->key.key == 'q')) {
         a->running = false;
         return;
     }
-    if (e->type == SDL_EVENT_TEXT_INPUT && (SDL_GetModState() & SDL_KMOD_GUI)) return;
 #endif
     if (!settings_event(a,e)) terminal_input(a,e);
 }
 
+static int run(const char *directory)
+{
+    static App a;
+    if (init(&a,directory)) {
+        bool bulk = false, compacting = false;
+        while (a.running) {
+            fj_event e;
+            // Wake promptly for the end of a burst or a pending clear.
+            // Input and new PTY data can interrupt either wait.
+            bool urgent = bulk || (a.term.clear_until_ns && !a.term.sync_start);
+            int timeout = a.dirty ? (urgent ? 1 : 8) : (compacting ? 4 : 250);
+            int rc = fj_wait(a.events,&e,terminal_hover_wait(&a.term,timeout));
+            if (rc > 0) {
+                compacting = false;
+                for (int n=0; n<128; ++n) {
+                    handle(&a,&e);
+                    if (!a.running || n==127 || (rc=fj_poll(a.events,&e)) <= 0) break;
+                }
+            } else if (!rc && !a.dirty && !a.term.hover.pending) compacting = terminal_idle(&a);
+            if (rc < 0) { app_error("%s",fj_error()); break; }
+            if (!a.running) break;
+            bulk = pty_drain(&a,bulk && a.dirty);
+            update_pointer(&a);
+            present(&a,bulk);
+        }
+        a.running = false;
+        fj_show(a.window,false);
+        settings_save_window(&a);
+        terminal_cancel_drag(&a);
+        pty_close();
+        terminal_free(&a);
+    } else if (!error[0]) app_error("Initialization failed.");
+    shells_destroy(&a.shells);
+    free(a.option_indices);
+    free(a.pending_paste);
+    fonts_destroy(&a.fonts);
+    fj_surface_free(a.wordmark);
+    fj_surface_free(a.logo);
+    fj_close(a.events);
+    if (!*error) return 0;
+    fprintf(stderr,"Torden: %s\n",error);
+#ifdef _WIN32
+    wchar_t msg[1024];
+    if (MultiByteToWideChar(CP_UTF8,0,error,-1,msg,COUNT(msg)))
+        MessageBoxW(NULL,msg,L"Torden",MB_ICONERROR);
+#endif
+    return 1;
+}
+
+#ifdef _WIN32
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, PWSTR command, int show)
+{
+    (void)instance; (void)prev; (void)command; (void)show;
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(),&argc);
+    char *directory = NULL;
+    if (argv && argc == 3 && !wcscmp(argv[1],L"--working-directory")) {
+        int n = WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,argv[2],-1,NULL,0,NULL,NULL);
+        if (!n || !(directory = malloc(n))) { LocalFree(argv); return 1; }
+        WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,argv[2],-1,directory,n,NULL,NULL);
+    }
+    LocalFree(argv);
+    int result = run(directory);
+    free(directory);
+    return result;
+}
+#else
 int main(int argc, char **argv)
 {
-    const char *directory = argc == 3 && !strcmp(argv[1],"--working-directory") ? argv[2] : NULL;
-    static App a;
-    if (!init(&a,directory)) {
-        fprintf(stderr,"Torden: %s\n",SDL_GetError());
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Torden",SDL_GetError(),NULL);
-        return 1;
-    }
-    SDL_AddEventWatch(live_resize,&a);
-    bool bulk = false, compacting = false;
-    while (a.running) {
-        SDL_Event event;
-        int timeout = a.dirty ? (bulk ? 2 : 8) : (compacting ? 4 : 250);
-        timeout = terminal_hover_wait(&a.term,timeout);
-        if (host_wait(&event,timeout)) {
-            compacting = false;
-            do { handle(&a,&event); } while (a.running && SDL_PollEvent(&event));
-        } else if (!a.dirty && !a.term.hover.pending) compacting = terminal_idle(&a);
-        if (!a.running) break;
-        bulk = pty_drain(&a);
-        update_pointer(&a);
-        present(&a,bulk);
-    }
-    SDL_RemoveEventWatch(live_resize,&a);
-    SDL_HideWindow(a.window);
-    settings_save_window(&a);
-    terminal_cancel_drag(&a);
-    pty_close();
-    shells_destroy(&a.shells);
-    SDL_free(a.option_indices);
-    terminal_free(&a);
-    fonts_destroy(&a.fonts);
-    SDL_DestroyTexture(a.wordmark);
-    SDL_DestroyTexture(a.logo);
-    SDL_DestroyCursor(a.ibeam);
-    SDL_DestroyRenderer(a.renderer);
-    SDL_DestroyWindow(a.window);
-    SDL_Quit();
-    return 0;
+    return run(argc == 3 && !strcmp(argv[1],"--working-directory") ? argv[2] : NULL);
 }
+#endif

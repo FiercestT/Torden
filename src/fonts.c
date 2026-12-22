@@ -1,4 +1,5 @@
 #include "torden.h"
+#include "advances.h"
 #include <limits.h>
 
 static FT_Library library;
@@ -6,23 +7,23 @@ static FT_Library library;
 void font_add(Fonts *f, const char *name, bool mono)
 {
     if (!name || !name[0] || strlen(name) >= FONT_NAME) return;
-    if (f->count && !SDL_strcasecmp(name,f->items[0].name)) return;
+    if (f->count && !strcasecmp(name,f->items[0].name)) return;
     if (f->count == f->capacity) {
-        int capacity = f->capacity ? SDL_max(128,f->capacity*2) : 1;
-        Family *items = SDL_realloc(f->items, sizeof(*items) * capacity);
+        int capacity = f->capacity ? MAX(128,f->capacity*2) : 1;
+        Family *items = realloc(f->items, sizeof(*items) * capacity);
         if (!items) return;
         f->capacity = capacity;
         f->items = items;
     }
     Family *family = &f->items[f->count++];
-    SDL_strlcpy(family->name, name, sizeof(family->name));
+    snprintf(family->name,sizeof(family->name),"%s",name);
     family->mono = mono;
 }
 
 static int by_name(const void *x, const void *y)
 {
     const Family *a = x, *b = y;
-    return SDL_strcasecmp(a->name,b->name);
+    return strcasecmp(a->name,b->name);
 }
 
 static int compare(const void *x, const void *y)
@@ -36,7 +37,7 @@ static void close_face(Face *f)
 {
     if (f->hb) hb_font_destroy(f->hb);
     if (f->ft) FT_Done_Face(f->ft);
-    SDL_free(f->owned);
+    free(f->owned);
     *f = (Face){0};
 }
 
@@ -63,6 +64,7 @@ static Face open_face(FT_Open_Args source, void *owned, int pixels, int index, b
     f.hb = hb_ft_font_create(face,NULL);
     if (!f.hb || f.hb == hb_font_get_empty()) goto fail;
     hb_ft_font_set_load_flags(f.hb,FT_LOAD_DEFAULT);
+    f.hb = cache_advances(f.hb);
     if (FT_IS_SCALABLE(face)) {
         f.ascent = scaled(face,face->ascender);
         f.height = scaled(face,face->ascender-face->descender);
@@ -79,14 +81,14 @@ fail:
 
 Face font_memory(void *data, size_t length, float size, int index, bool ligatures)
 {
-    if (!data || length > LONG_MAX) { SDL_free(data); return (Face){0}; }
+    if (!data || length > LONG_MAX) { free(data); return (Face){0}; }
     FT_Open_Args source = {.flags=FT_OPEN_MEMORY, .memory_base=data, .memory_size=(long)length};
     return open_face(source,data,(int)size,index,ligatures);
 }
 
 Face font_file(const char *path, float size, int index, bool ligatures)
 {
-    FT_Open_Args source = {.flags=FT_OPEN_PATHNAME, .pathname=SDL_strdup(path)};
+    FT_Open_Args source = {.flags=FT_OPEN_PATHNAME, .pathname=strdup(path)};
     if (!source.pathname) return (Face){0};
     return open_face(source,source.pathname,(int)size,index,ligatures);
 }
@@ -113,7 +115,7 @@ static Face ui_copy(const Face *source, int pixels)
 bool fonts_init(App *a)
 {
     Fonts *f = &a->fonts;
-    if (FT_Init_FreeType(&library)) return SDL_SetError("Cannot initialize FreeType.");
+    if (FT_Init_FreeType(&library)) return app_error("Cannot initialize FreeType.");
     f->buffer = hb_buffer_create();
     font_add(f,"JetBrains Mono",true);
     f->size = 12;
@@ -137,7 +139,7 @@ void fonts_list(Fonts *f)
     }
     f->count = n;
     qsort(f->items+1,n-1,sizeof(Family),compare);
-    Family *items = SDL_realloc(f->items,n*sizeof(*items));
+    Family *items = realloc(f->items,n*sizeof(*items));
     if (items) {
         f->items = items;
         f->capacity = n;
@@ -162,9 +164,9 @@ static void measure_grid(Fonts *f)
         ++count;
     }
     f->cw = count ? (sum + count/2)/count : (int)(regular->pixels*.6f);
-    f->cw = SDL_max(4,f->cw);
+    f->cw = MAX(4,f->cw);
     f->ch = regular->height;
-    if (FT_IS_SCALABLE(face)) f->ch = SDL_max(f->ch,scaled(face,face->height));
+    if (FT_IS_SCALABLE(face)) f->ch = MAX(f->ch,scaled(face,face->height));
 }
 
 static void close_fonts(Fonts *f)
@@ -191,13 +193,13 @@ static Face open_style(const Fonts *f, int index, int em, int style, Face *regul
     return face;
 }
 
-static Face *symbol_face(Face *face, Asset asset, int em, Uint32 cp)
+static Face *symbol_face(Face *face, Asset asset, int em, uint32_t cp)
 {
     if (!face->ft) *face = asset_font(asset,em,true);
     return face->ft && FT_Get_Char_Index(face->ft,cp) ? face : NULL;
 }
 
-static Face *find_glyph(Fonts *f, int style, Uint32 cp)
+static Face *find_glyph(Fonts *f, int style, uint32_t cp)
 {
     Face *regular = &f->terminal[0], *requested = &f->terminal[style];
     int em = regular->pixels;
@@ -214,7 +216,7 @@ static Face *find_glyph(Fonts *f, int style, Uint32 cp)
     return font ? font : requested;
 }
 
-Face *font_for_glyph(Fonts *f, int style, Uint32 cp)
+Face *font_for_glyph(Fonts *f, int style, uint32_t cp)
 {
     Glyph *slot = &f->glyphs[style][cp < 128 ? cp : 128 + cp % 128];
     if (!slot->font || slot->codepoint != cp)
@@ -226,7 +228,7 @@ bool font_select(App *a, int index, int size)
 {
     Fonts *f = &a->fonts;
     if (index < 0 || index >= f->count || size < MIN_FONT_SIZE || size > MAX_FONT_SIZE) return false;
-    int em = (int)SDL_roundf(size * a->scale * 96.0f / 72.0f);
+    int em = (int)roundf(size * a->scale * 96.0f / 72.0f);
     Face regular = open_style(f,index,em,0,NULL);
     if (!regular.ft) return false;
     Face bold = open_style(f,index,em,1,&regular);
@@ -263,7 +265,7 @@ bool font_select(App *a, int index, int size)
 void fonts_destroy(Fonts *f)
 {
     close_fonts(f);
-    hb_buffer_destroy(f->buffer);
-    FT_Done_FreeType(library);
-    SDL_free(f->items);
+    if (f->buffer) hb_buffer_destroy(f->buffer);
+    if (library) FT_Done_FreeType(library);
+    free(f->items);
 }

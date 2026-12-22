@@ -105,7 +105,7 @@ class SuiteTest(unittest.TestCase):
             self.assertIn(b"TORDEN", frame)
 
     def test_invalid_selection_stops_before_launch(self):
-        for args in (["--rounds", "1"], ["--kitty", "--rounds", "0"],
+        for args in (["--rounds", "1"], ["--kitty", "--rounds", "0"], ["--torden", "--loaded", "--best"],
                      ["--xterm", "--backend", "wayland"]):
             with self.subTest(args=args), patch.object(sys, "argv", ["benchmark.py", *args]), \
                  patch.dict(sys.modules, benchmark_posix=Mock(), benchmark_windows=Mock()), \
@@ -125,6 +125,19 @@ class SuiteTest(unittest.TestCase):
             benchmark.report(data, best=False)
         self.assertIn("**6.00**", output.getvalue())
         self.assertNotIn("**7.00**", output.getvalue())
+
+    def test_latency_pairs_samples_before_pooling_and_excludes_warmups(self):
+        # 24 keys: the 23rd ordered value is p95. The two slowest deliveries
+        # belong to the two fastest frames, so subtracting p95s would be wrong.
+        runs = []
+        for i in range(3):
+            end = list(range(10 + 8*i, 18 + 8*i))
+            delivery = [9, 8] + [1]*6 if i == 0 else [1]*8
+            runs.append(dict(delivery_ms=[100, 100] + delivery, keys_ms=[300, 300] + end))
+        with patch("sys.stdout", new_callable=StringIO) as out:
+            benchmark.report_latency({"torden": runs})
+        self.assertIn("| Torden (Fjord) | 24 | 1.000 / 8.000 | 20.500 / 31.000 | 21.500 / 32.000 |",
+                      out.getvalue())
 
     def test_flags_rotate_and_exclude_warmup(self):
         launches = []
@@ -197,6 +210,8 @@ class SuiteTest(unittest.TestCase):
         self.assertEqual(steps, ["launch", 0, "memory", *range(1, 23), "memory", "close"])
         self.assertEqual(len(pressed), 10)
         self.assertAlmostEqual(result["input_ms"], 6)
+        self.assertEqual(len(result["delivery_ms"]), len(result["keys_ms"]))
+        self.assertAlmostEqual(result["delivery_ms"][2], 1)
         self.assertAlmostEqual(result["print_ms"], 5)
         self.assertAlmostEqual(result["rewrite_ms"], 5)
 
@@ -207,6 +222,100 @@ class SuiteTest(unittest.TestCase):
         with patch.object(benchmark.os, "read", side_effect=[b"\033", b"[", b"O"]):
             with self.assertRaises(RuntimeError):
                 benchmark.right_arrow()
+
+    def test_loaded_keys_require_progress_and_exclude_warmups(self):
+        child = Mock()
+        child.parents.return_value = [SimpleNamespace(pid=11)]
+        parent = SimpleNamespace(Process=lambda pid: child, STATUS_ZOMBIE="zombie")
+        stall = False
+
+        @contextmanager
+        def launch(name, exe, folder, prompt, backend):
+            stamps = iter(range(1, 15))
+            yield 11, 12, None, .5, lambda: nullcontext(lambda: next(stamps))
+            self.assertTrue((folder / "16").exists())
+
+        def seen(i, start):
+            with (folder / "events").open("a") as f:
+                if i == 0:
+                    print(12, 120, 30, file=f)
+                elif i == 1:
+                    print(i, start, start, file=f)  # Ready marker.
+                else:
+                    lines = 8 if stall else i * 8 + (0 if i < 4 else 8000)
+                    print(i, start + .001, start + .002, lines, file=f)
+            return start + (.25 if i < 4 else .005)
+
+        with TemporaryDirectory() as tmp, patch.dict(sys.modules, psutil=parent), \
+             patch.object(benchmark.sys, "platform", "test"), patch.object(benchmark, "sleep"), \
+             patch.object(frame_capture, "capture", return_value=nullcontext(seen)), \
+             patch.object(benchmark, "private_ram", side_effect=AssertionError("unexpected RAM sample")):
+            folder = Path(tmp)
+            (folder / "loaded").touch()
+            child.cmdline.return_value = ["python", "benchmark.py", "--probe", str(folder)]
+            result = benchmark.run_once(SimpleNamespace(launch=launch), "torden", None, "auto", folder)
+            self.assertEqual(len(result["keys_ms"]), 14)
+            self.assertAlmostEqual(result["seconds"], 11)
+            self.assertEqual(result["lines"], 88)
+            self.assertAlmostEqual(result["lines_per_second"], 8)
+            with patch("sys.stdout", new_callable=StringIO) as out:
+                benchmark.report_latency({"torden": [result]}, loaded=True)
+            self.assertIn("| 12 | 1.000 / 1.000 | 4.000 / 4.000 | 5.000 / 5.000 | 8 |", out.getvalue())
+            stall = True
+            (folder / "events").unlink()
+            (folder / "16").unlink()
+            with self.assertRaisesRegex(RuntimeError, "No continuous output"):
+                benchmark.run_once(SimpleNamespace(launch=launch), "torden", None, "auto", folder)
+
+    def test_loaded_flag_runs_a_separate_comparison(self):
+        def sample(platform, name, exe, backend, folder):
+            self.assertTrue((folder / "loaded").exists())
+            return dict(keys_ms=[2] * 14, delivery_ms=[1] * 14, lines_per_second=45000)
+
+        fake = SimpleNamespace(find=lambda name: Path(__file__))
+        with patch.dict(sys.modules, benchmark_posix=fake, benchmark_windows=fake), \
+             patch.object(sys, "argv", ["benchmark.py", "--torden", "--loaded", "--rounds", "2"]), \
+             patch.object(benchmark, "run_once", sample), patch("sys.stderr", StringIO()), \
+             patch("sys.stdout", new_callable=StringIO) as out:
+            benchmark.main()
+        self.assertIn("Median lines/s", out.getvalue())
+        self.assertIn("| 24 | 1.000 / 1.000 | 1.000 / 1.000 | 2.000 / 2.000 | 45,000 |", out.getvalue())
+        self.assertNotIn("First Frame", out.getvalue())
+
+    def test_continuous_writer_preserves_marker_rows_and_stops(self):
+        from threading import Event
+        import re
+
+        marks = [benchmark.marker(*benchmark.GRID, i) for i in range(16)]
+        ready = Event()
+        events = StringIO()
+        replies, batches = [], []
+
+        def write(data):
+            if data in marks:
+                replies.append(marks.index(data))
+                ready.clear()
+            else:
+                if len(batches) < 4:
+                    batches.append(data)
+                ready.set()
+
+        def right():
+            self.assertTrue(ready.wait(2))
+
+        with patch.object(benchmark, "write", write), patch.object(benchmark, "right_arrow", right):
+            benchmark.loaded_keys(marks, events)
+        self.assertEqual(replies, list(benchmark.LOADED_FRAMES))
+        self.assertTrue(batches)
+        for batch in batches:
+            rows = re.findall(rb"\033\[(\d+);1H", batch)
+            self.assertEqual(len(rows), 8)
+            self.assertTrue(all(3 <= int(row) <= 28 for row in rows))
+            self.assertNotIn(b"\n", batch)
+        samples = [row.split() for row in events.getvalue().splitlines()]
+        self.assertEqual([int(row[0]) for row in samples], replies)
+        counts = [int(row[3]) for row in samples]
+        self.assertTrue(all(b > a and b % 8 == 0 for a, b in zip([0] + counts, counts)))
 
     def test_wrong_grid_releases_input_and_closes_only_the_test_window(self):
         closed = []

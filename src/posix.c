@@ -1,6 +1,5 @@
 #ifdef __linux__
 #define _GNU_SOURCE
-#include <sys/eventfd.h>
 #include <sys/syscall.h>
 #endif
 #include "torden.h"
@@ -10,6 +9,8 @@
 #include <poll.h>
 #include <pwd.h>
 #include <signal.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -22,55 +23,10 @@
 
 static pid_t child;
 static int master = -1;
-static SDL_AtomicInt stopping;
-static SDL_Thread *scanner;
+static atomic_bool stopping, scanned;
+static pthread_t scanner;
+static bool scanning;
 static Shells extra;
-
-#ifdef __linux__
-// SDL wakes an X11 wait by sending a message through the X server. A local
-// eventfd lets the PTY signal the same thread without that round trip.
-static int display_fd = -1, notify_fd = -1;
-
-void host_window(App *a)
-{
-    void *display = SDL_GetPointerProperty(SDL_GetWindowProperties(a->window),
-                                           SDL_PROP_WINDOW_X11_DISPLAY_POINTER,NULL);
-    if (!display) return;
-    // X11 is optional. SDL still owns the connection and processes every event.
-    SDL_SharedObject *x11 = SDL_LoadObject("libX11.so.6");
-    if (!x11) return;
-    struct _XDisplay;
-    typedef int (*ConnectionNumberFn)(struct _XDisplay *);
-    ConnectionNumberFn connection = (ConnectionNumberFn)SDL_LoadFunction(x11,"XConnectionNumber");
-    if (connection) display_fd = connection(display);
-    SDL_UnloadObject(x11);
-    if (display_fd >= 0) notify_fd = eventfd(0,EFD_CLOEXEC | EFD_NONBLOCK);
-}
-
-bool host_notify(void)
-{
-    if (notify_fd < 0) return false;
-    int result;
-    do { result = eventfd_write(notify_fd,1); } while (result < 0 && errno == EINTR);
-    return result == 0 || errno == EAGAIN;
-}
-
-bool host_wait(SDL_Event *event, int timeout)
-{
-    if (notify_fd < 0) return SDL_WaitEventTimeout(event,timeout);
-    if (SDL_PollEvent(event)) return true;
-    struct pollfd fds[] = {{display_fd,POLLIN,0},{notify_fd,POLLIN,0}};
-    if (poll(fds,COUNT(fds),timeout) > 0 && fds[1].revents) {
-        eventfd_t count;
-        if (eventfd_read(notify_fd,&count) < 0) return SDL_PollEvent(event);
-        *event = (SDL_Event){ .type = SDL_EVENT_USER };
-        return true;
-    }
-    return SDL_PollEvent(event);
-}
-#else
-void host_window(App *a) { (void)a; }
-#endif
 
 static struct winsize winsize(GridSize size)
 {
@@ -87,8 +43,8 @@ static void add_executable(Shells *shells, const char *path)
     struct stat st;
     if (stat(path,&st) || !S_ISREG(st.st_mode) || access(path,X_OK)) return;
     char name[NAME_MAX+1];
-    SDL_strlcpy(name,base,sizeof(name));
-    name[0] = (char)SDL_toupper((unsigned char)name[0]);
+    snprintf(name,sizeof(name),"%s",base);
+    name[0] = (char)toupper((unsigned char)name[0]);
     shell_add(shells,name,path,NULL);
 }
 
@@ -113,7 +69,7 @@ void system_shells(Shells *shells)
     if (preferred && *preferred && !strchr(preferred,'/')) {
         path_shells(shells,preferred);
         for (int i=0; i<shells->count; ++i)
-            if (!SDL_strcasecmp(preferred,shells->items[i].name)) shells->automatic = i;
+            if (!strcasecmp(preferred,shells->items[i].name)) shells->automatic = i;
     }
 }
 
@@ -123,64 +79,60 @@ void path_shells(Shells *shells, const char *wanted)
     static const char *names[] = {"bash","zsh","fish","dash","ksh","tcsh","nu","pwsh"};
     unsigned missing = 0;
     for (int i=0; i<COUNT(names); ++i) {
-        if (wanted && SDL_strcasecmp(wanted,names[i])) continue;
+        if (wanted && strcasecmp(wanted,names[i])) continue;
         missing |= 1u<<i;
         for (int j=0; j<shells->count; ++j)
-            if (!SDL_strcasecmp(names[i],shells->items[j].name)) missing &= ~(1u<<i);
+            if (!strcasecmp(names[i],shells->items[j].name)) missing &= ~(1u<<i);
     }
     if (!missing) return;
     const char *path = getenv("PATH");
 #ifdef __APPLE__
     // Finder's PATH normally omits both Homebrew prefixes.
     char *dirs = NULL;
-    SDL_asprintf(&dirs,"%s:/opt/homebrew/bin:/usr/local/bin",path ? path : "");
+    asprintf(&dirs,"%s:/opt/homebrew/bin:/usr/local/bin",path ? path : "");
 #else
-    char *dirs = path ? SDL_strdup(path) : NULL;
+    char *dirs = path ? strdup(path) : NULL;
 #endif
     char *save = NULL;
     for (char *dir = dirs ? strtok_r(dirs,":",&save) : NULL; dir && missing; dir = strtok_r(NULL,":",&save)) {
         if (*dir != '/') continue;
         for (int i=0; i<COUNT(names); ++i) {
-            if (SDL_GetAtomicInt(&stopping)) break;
+            if (stopping) break;
             if (!(missing & (1u<<i))) continue;
             char file[PATH_MAX];
             int before = shells->count;
-            if (SDL_snprintf(file,sizeof(file),"%s/%s",dir,names[i]) < (int)sizeof(file))
+            if (snprintf(file,sizeof(file),"%s/%s",dir,names[i]) < (int)sizeof(file))
                 add_executable(shells,file);
             if (shells->count != before) missing &= ~(1u<<i);
         }
     }
-    SDL_free(dirs);
+    free(dirs);
 }
 
-static int SDLCALL scan_path(void *unused)
+static void *scan_path(void *events)
 {
-    (void)unused;
     path_shells(&extra,NULL);
-    SDL_Event event = { .type = SDL_EVENT_USER+2 };
-    SDL_PushEvent(&event);
-#ifdef __linux__
-    host_notify();
-#endif
-    return 0;
+    scanned = true;
+    fj_wake(events);
+    return NULL;
 }
 
 // Publish on the event thread, appending only, so open dropdown indices
 // and the active shell remain stable while the scan completes.
-void scan_shells(Shells *shells)
+void scan_shells(App *a)
 {
     static bool started;
     if (started) return;
     started = true;
-    scanner = SDL_CreateThread(scan_path,"Torden shells",NULL);
-    if (!scanner) path_shells(shells,NULL);
+    scanning = pthread_create(&scanner,NULL,scan_path,a->events) == 0;
+    if (!scanning) path_shells(&a->shells,NULL);
 }
 
 void collect_shells(Shells *shells)
 {
-    if (!scanner) return;
-    SDL_WaitThread(scanner,NULL);
-    scanner = NULL;
+    if (!scanning || (shells && !scanned)) return;
+    pthread_join(scanner,NULL);
+    scanning = false;
     if (shells) {
         for (int i=0; i<extra.count; ++i)
             shell_add(shells,extra.items[i].name,extra.items[i].path,NULL);
@@ -197,14 +149,14 @@ bool host_open(GridSize size, const Shell *shell, const char *directory)
     // login shell so /etc/zprofile and the user's profile run as usual.
     if (!getenv("LANG") && !getenv("LC_ALL")) setenv("LC_CTYPE","UTF-8",0);
     char login[NAME_MAX+2];
-    SDL_snprintf(login,sizeof(login),"-%s",strrchr(shell->path,'/')+1);
+    snprintf(login,sizeof(login),"-%s",strrchr(shell->path,'/')+1);
     argv0 = login;
 #endif
     const char *home = getenv("HOME");
     struct winsize ws = winsize(size);
     int fd_limit = getdtablesize();
     child = forkpty(&master, NULL, NULL, &ws);
-    if (child < 0) return SDL_SetError("forkpty: %s", strerror(errno));
+    if (child < 0) return app_error("forkpty: %s", strerror(errno));
     if (!child) {
         // Only the three PTY handles belong to the new shell. In particular,
         // don't pass on sockets and files inherited from Torden's launcher.
@@ -220,7 +172,7 @@ bool host_open(GridSize size, const Shell *shell, const char *directory)
         _exit(127);
     }
     if (fcntl(master,F_SETFD,FD_CLOEXEC) < 0 || fcntl(master,F_SETFL,O_NONBLOCK) < 0) {
-        SDL_SetError("Cannot make PTY nonblocking: %s",strerror(errno));
+        app_error("Cannot make PTY nonblocking: %s",strerror(errno));
         host_close();
         return false;
     }
@@ -236,9 +188,18 @@ int host_try_write(const uint8_t *data, int count)
 int host_read(uint8_t *data, int capacity)
 {
     struct pollfd fd = { .fd = master, .events = POLLIN };
-    while (!SDL_GetAtomicInt(&stopping)) {
+    while (!stopping) {
         // Drain a burst without a separate readiness check for each chunk.
         ssize_t n = read(master, data, capacity);
+#ifdef __linux__
+        // A redraw can arrive in two pieces. On waking up, take one more
+        // nonblocking read before notifying the UI. Short echoes and an
+        // already flowing stream stay on the single-read path.
+        if ((fd.revents & POLLIN) && n >= 1024 && n < capacity) {
+            ssize_t more = read(master, data+n, capacity-n);
+            if (more > 0) n += more;
+        }
+#endif
         if (n >= 0 || (errno != EINTR && errno != EAGAIN)) return (int)n;
         if (errno == EAGAIN && poll(&fd, 1, 100) < 0 && errno != EINTR) break;
     }
@@ -248,7 +209,7 @@ int host_read(uint8_t *data, int capacity)
 bool host_write(const uint8_t *data, int count)
 {
     struct pollfd fd = { .fd = master, .events = POLLOUT };
-    while (count > 0 && !SDL_GetAtomicInt(&stopping)) {
+    while (count > 0 && !stopping) {
         ssize_t n = write(master, data, count);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0 && errno == EAGAIN) { poll(&fd, 1, 100); continue; }
@@ -267,17 +228,13 @@ void host_resize(GridSize size)
 
 void host_stop(void)
 {
-    SDL_SetAtomicInt(&stopping, 1);
+    stopping = true;
     kill(child, SIGHUP);
     collect_shells(NULL);
 }
 
 void host_close(void)
 {
-#ifdef __linux__
-    if (notify_fd >= 0) close(notify_fd);
-    notify_fd = -1;
-#endif
     close(master);
     int rc;
     do { rc = waitpid(child,NULL,WNOHANG); } while (rc < 0 && errno == EINTR);
@@ -286,5 +243,3 @@ void host_close(void)
         while (waitpid(child,NULL,0) < 0 && errno == EINTR) {}
     }
 }
-
-void host_capture(bool capture) { SDL_CaptureMouse(capture); }

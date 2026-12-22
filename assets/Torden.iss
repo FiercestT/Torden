@@ -22,6 +22,10 @@ UninstallDisplayIcon={app}\Torden.exe
 OutputBaseFilename=Torden-Setup
 SolidCompression=yes
 
+[InstallDelete]
+Type: files; Name: "{app}\SDL3.dll"; Check: IsTordenUpgrade
+Type: files; Name: "{app}\licenses\SDL.txt"; Check: IsTordenUpgrade
+
 [Files]
 Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
@@ -43,6 +47,14 @@ Root: HKCU; Subkey: "{#BackgroundKey}\command"; ValueType: string; ValueData: ""
 Filename: "{app}\Torden.exe"; Description: "Launch Torden"; Flags: postinstall nowait skipifsilent
 
 [Code]
+function IsTordenUpgrade(): Boolean;
+var
+  Existing: String;
+begin
+  Result := RegQueryStringValue(HKCU, '{#AppKey}', '', Existing) and
+    (CompareText(Existing, ExpandConstant('{app}\Torden.exe')) = 0) and FileExists(Existing);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Existing: String;

@@ -26,13 +26,13 @@ void terminal_update_title(App *a)
     // Keep titles on one line and drop directional overrides. Ghostty's
     // byte limit can leave the last UTF-8 character incomplete.
     const char *src = (const char *)raw.ptr;
-    size_t remaining = SDL_min(raw.len,sizeof(t->title)-1);
+    size_t remaining = MIN(raw.len,sizeof(t->title)-1);
     char *out = t->title;
     while (remaining) {
         const char *start = src;
-        Uint32 cp = SDL_StepUTF8(&src,&remaining);
+        uint32_t cp = fj_utf8_next(&src,&remaining);
         if (!cp) break;
-        if (cp == SDL_INVALID_UNICODE_CODEPOINT && src-start == 1) continue;
+        if (cp == 0xfffd && src-start == 1) continue;
         if (cp < 32 || (cp >= 0x7f && cp <= 0x9f) || cp == 0x061c || cp == 0xfeff ||
             cp == 0x200e || cp == 0x200f || (cp >= 0x2028 && cp <= 0x202e) ||
             (cp >= 0x2066 && cp <= 0x206f)) continue;
@@ -46,8 +46,8 @@ void terminal_update_title(App *a)
 
     // Keep a name in task switchers even when the header has no text.
     char name[sizeof(t->title) + sizeof("Torden ")];
-    SDL_snprintf(name,sizeof(name),"%s%s",a->title_mode == TITLE_BOTH ? "Torden " : "",t->title);
-    SDL_SetWindowTitle(a->window,*t->title ? name : "Torden");
+    snprintf(name,sizeof(name),"%s%s",a->title_mode == TITLE_BOTH ? "Torden " : "",t->title);
+    fj_set_title(a->window,*t->title ? name : "Torden");
 }
 
 static bool report_size(GhosttyTerminal vt, void *ctx, GhosttySizeReportSize *out)
@@ -104,9 +104,7 @@ void terminal_theme(App *a)
 
 static void release_grid(GridCache *grid)
 {
-    if (grid->texture) SDL_DestroyTexture(grid->texture);
-    grid->texture = NULL;
-    SDL_free(grid->scroll);
+    free(grid->scroll);
     grid->scroll = NULL;
 }
 
@@ -137,14 +135,14 @@ void terminal_resize(App *a)
     release_grid(&t->grid);
     t->x = px(a,12);
     t->y = content_y(a,9);
-    int cols = SDL_clamp((a->width-2*t->x)/a->fonts.cw,2,4096);
+    int cols = CLAMP((a->width-2*t->x)/a->fonts.cw,2,4096);
 #ifdef _WIN32
     bool keep_rows = cols > t->cols && separated_rows(t->vt) && terminal_mode(a,GHOSTTY_MODE_WRAPAROUND);
     GhosttyTerminalModeConfig mode = {GHOSTTY_MODE_WRAPAROUND,false};
     if (keep_rows) ghostty_terminal_set(t->vt,GHOSTTY_TERMINAL_OPT_MODE,&mode);
 #endif
     t->cols = cols;
-    t->rows = SDL_clamp((a->height-t->y-px(a,7))/a->fonts.ch,1,MAX_ROWS);
+    t->rows = CLAMP((a->height-t->y-px(a,7))/a->fonts.ch,1,MAX_ROWS);
     ghostty_terminal_resize(t->vt,(uint16_t)t->cols,(uint16_t)t->rows,a->fonts.cw,a->fonts.ch);
 #ifdef _WIN32
     if (keep_rows) {
@@ -174,7 +172,7 @@ bool terminal_init(App *a)
         ghostty_render_state_image_iterator_new(NULL,&t->images) ||
         ghostty_key_encoder_new(NULL,&t->keyboard) || ghostty_key_event_new(NULL,&t->key) ||
         ghostty_mouse_encoder_new(NULL,&t->mouse) || ghostty_mouse_event_new(NULL,&t->pointer))
-        return SDL_SetError("Could not initialize libghostty-vt.");
+        return app_error("Could not initialize libghostty-vt.");
     size_t lines = 10000, bytes = 64 * 1024 * 1024;
     uint64_t image_limit = 64 * 1024 * 1024;
     // Limit a single unfinished graphics command, not a whole chunked image.
@@ -220,11 +218,18 @@ typedef struct {
     int start, end;
     uint32_t fg, bg;
     Face *font;
-    bool symbol;
+    bool symbol, clear_bg;
+    RowSpan coverage; // Accumulated across all runs on this row.
     GhosttyStyleFlags flags;
     char bytes[4096];
     size_t len;
 } Run;
+
+static void cover(RowSpan *span, int left, int right)
+{
+    if (left < span->left) span->left = (uint16_t)left;
+    if (right > span->right) span->right = (uint16_t)right;
+}
 
 static void flush(App *a, Run *run, int y, int next, int caret_x)
 {
@@ -233,30 +238,19 @@ static void flush(App *a, Run *run, int y, int next, int caret_x)
     int width = (run->end - run->start) * a->fonts.cw;
     // A fixed-pitch italic can overhang into unused padding. A proportional
     // glyph must always get exactly its own cells, even at the end of a line.
-    if (caret_x >= run->end) next = SDL_min(next,caret_x);
+    if (caret_x >= run->end) next = MIN(next,caret_x);
     int spare = !a->fonts.proportional && !run->symbol && run->bg == a->theme->bg
-        ? SDL_max(0,next-run->end-1) : 0;
-    SDL_Rect bounds = {x,y,width+spare*a->fonts.cw,a->fonts.ch};
-    grid_text(a,run->font,run->bytes,run->len,bounds,run->fg,run->bg,run->symbol);
+        ? MAX(0,next-run->end-1) : 0;
+    fj_rect bounds = {x,y,width+spare*a->fonts.cw,a->fonts.ch};
+    int drawn = grid_text(a,run->font,run->bytes,run->len,bounds,run->fg,run->bg,run->symbol,
+                          run->clear_bg ? width : 0);
+    int extra = drawn > width ? (drawn-width+a->fonts.cw-1)/a->fonts.cw : 0;
+    cover(&run->coverage,run->start,run->end+extra);
     if (run->flags & GHOSTTY_STYLE_UNDERLINE_MASK)
         line(a,x,y+a->fonts.ch-2,x+width-1,y+a->fonts.ch-2,run->fg);
     if (run->flags & GHOSTTY_STYLE_FLAG_STRIKETHROUGH)
         line(a,x,y+a->fonts.ch/2,x+width-1,y+a->fonts.ch/2,run->fg);
     run->len = 0;
-}
-
-// Renderers without a persistent window surface need their own backbuffer.
-static bool target_grid(App *a)
-{
-    GridCache *grid = &a->term.grid;
-    if (!grid->texture) {
-        grid->texture = SDL_CreateTexture(a->renderer,SDL_PIXELFORMAT_RGBA32,
-                                          SDL_TEXTUREACCESS_TARGET,a->width,a->height);
-        if (!grid->texture) return false;
-        SDL_SetTextureBlendMode(grid->texture,SDL_BLENDMODE_NONE);
-        SDL_SetTextureScaleMode(grid->texture,SDL_SCALEMODE_NEAREST);
-    }
-    return SDL_SetRenderTarget(a->renderer,grid->texture);
 }
 
 static bool dense_grid(const Terminal *t)
@@ -284,7 +278,7 @@ static int scroll_distance(Terminal *t)
     return 0;
 }
 
-static bool scroll_grid(App *a, SDL_Surface *surface, const GhosttyRenderStateColors *colors)
+static bool scroll_grid(App *a, fj_surface *surface, const GhosttyRenderStateColors *colors)
 {
     Terminal *t = &a->term;
     if (!surface) return false;
@@ -296,7 +290,7 @@ static bool scroll_grid(App *a, SDL_Surface *surface, const GhosttyRenderStateCo
     int delta = scroll_distance(t);
     if (!delta) return false;
     if (!s) {
-        s = SDL_calloc(1,bytes);
+        s = calloc(1,bytes);
         if (!s) return false;
         t->grid.scroll = s;
     } else if (memcmp(s->palette,colors->palette,sizeof(s->palette))) {
@@ -304,13 +298,13 @@ static bool scroll_grid(App *a, SDL_Surface *surface, const GhosttyRenderStateCo
     } else {
         // The surface already contains the last frame. Slide its scanlines
         // (including the uniform side margins) and matching snapshots together.
-        int src = SDL_max(delta,0), dst = SDL_max(-delta,0);
-        int rows = t->rows - SDL_abs(delta);
-        Uint8 *pixels = (Uint8 *)surface->pixels + (size_t)t->y * surface->pitch;
+        int src = MAX(delta,0), dst = MAX(-delta,0);
+        int rows = t->rows - abs(delta);
+        uint8_t *pixels = (uint8_t *)surface->pixels + (size_t)t->y * surface->pitch;
         memmove(pixels + dst*stride,pixels + src*stride,rows*stride);
         memmove(s->cells + dst*t->cols,s->cells + src*t->cols,rows*t->cols*sizeof(*s->cells));
         memmove(s->counts + dst,s->counts + src,rows*sizeof(*s->counts));
-        memset(s->counts + (delta > 0 ? rows : 0),0,SDL_abs(delta)*sizeof(*s->counts));
+        memset(s->counts + (delta > 0 ? rows : 0),0,abs(delta)*sizeof(*s->counts));
         return true;
     }
     memcpy(s->palette,colors->palette,sizeof(s->palette));
@@ -357,13 +351,8 @@ bool terminal_idle(App *a)
 {
     Terminal *t = &a->term;
     if (t->grid.scroll) release_grid(&t->grid);
-    // A full-screen stream can populate text caches even without a grid
-    // texture. Drop them once when the screen settles back to a prompt.
+    // Drop dense text caches when the screen settles back to a prompt.
     if (t->grid.was_dense && !dense_grid(t)) {
-        if (t->grid.texture) {
-            release_grid(&t->grid);
-            t->grid.valid = false;
-        }
         text_cache_clear(&a->fonts);
         t->grid.was_dense = false;
     }
@@ -381,8 +370,26 @@ bool terminal_idle(App *a)
 // them the two layers can be painted in a single pass over each changed row.
 typedef enum { BACKGROUNDS, GLYPHS, BOTH } Pass;
 
+// Collapse identical blanks in the same row, stopping before the cursor.
+// A grapheme may refer to additional data outside the raw cell.
+static int blank_end(Terminal *t, const GhosttyCell *cells, int x, int limit)
+{
+    int next = x+1;
+    if (next >= limit || cells[next] != cells[x]) return next;
+    GhosttyCellContentTag tag;
+    if (ghostty_cell_get(cells[x],GHOSTTY_CELL_DATA_CONTENT_TAG,&tag) ||
+        tag == GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME) return next;
+    if (tag == GHOSTTY_CELL_CONTENT_CODEPOINT) {
+        uint32_t cp;
+        if (ghostty_cell_get(cells[x],GHOSTTY_CELL_DATA_CODEPOINT,&cp) || (cp && cp != ' ')) return next;
+    }
+    int end = next+1;
+    while (end < limit && cells[end] == cells[x]) ++end;
+    return ghostty_render_state_row_cells_select(t->cells,(uint16_t)(end-1)) ? next : end;
+}
+
 static void draw_rows(App *a, const GhosttyRenderStateColors *colors,
-                      const GhosttyRenderStateCursor *cursor, Pass pass, bool texture, Damage *damage)
+                      const GhosttyRenderStateCursor *cursor, Pass pass, Damage *damage)
 {
     Terminal *t = &a->term;
     GridCache *grid = &t->grid;
@@ -406,7 +413,7 @@ static void draw_rows(App *a, const GhosttyRenderStateColors *colors,
         GhosttyRenderStateRowSelection sel = GHOSTTY_INIT_SIZED(GhosttyRenderStateRowSelection);
         if (ghostty_render_state_row_get(t->row,GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION,&sel))
             sel.start_x = UINT16_MAX;
-        if (texture || damage) {
+        if (damage) {
             // Cursor movement and a changing selection can affect otherwise
             // clean rows, including the old location of a filled cursor.
             bool dirty = true;
@@ -421,27 +428,37 @@ static void draw_rows(App *a, const GhosttyRenderStateColors *colors,
             if (scroll) {
                 if (row == cy || sel.start_x != UINT16_MAX) scroll->counts[row] = 0;
                 else if (same_row(t,row)) {
+                    // The scanlines came from a different row.
+                    grid->rows[row].coverage = (RowSpan){0,(uint16_t)t->cols};
                     grid->rows[row].painted = scroll->counts[row]-1;
                     painted += grid->rows[row].painted;
                     continue;
                 }
             }
-            SDL_Rect strip = {t->x,y,cw*t->cols,ch};
+            fj_rect strip = {t->x,y,cw*t->cols,ch};
             // Keep overhanging glyphs out of neighboring cached rows.
-            if (damage) SDL_SetRenderClipRect(a->renderer,&strip);
-            if (texture || scroll || grid->valid) fill(a,strip,base);
-            if (damage && grid->valid) damage_add(damage,strip);
+            fj_clip(a->canvas,&strip);
+            RowSpan old = grid->rows[row].coverage;
+            if (scroll) fill(a,strip,base);
+            else if (grid->valid && old.left < old.right)
+                fill(a,(fj_rect){t->x+old.left*cw,y,(old.right-old.left)*cw,ch},base);
         }
+        run.coverage = (RowSpan){(uint16_t)t->cols,0};
+        if (caret_x >= 0) cover(&run.coverage,caret_x,caret_x+1);
         // A plain log row needs no per-cell style lookups. Erased cells
         // can still carry their own background, independently of styling.
         GhosttyRow raw;
         bool styled = true;
         if (!ghostty_render_state_row_get(t->row,GHOSTTY_RENDER_STATE_ROW_DATA_RAW,&raw))
             ghostty_row_get(raw,GHOSTTY_ROW_DATA_STYLED,&styled);
-        if (ghostty_render_state_row_get(t->row,GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,&t->cells)) continue;
+        bool cells = !ghostty_render_state_row_get(t->row,GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,&t->cells);
+        GhosttyCellsView view = {0};
+        if (sel.start_x != UINT16_MAX ||
+            ghostty_render_state_row_get(t->row,GHOSTTY_RENDER_STATE_ROW_DATA_CELLS_RAW,&view) ||
+            view.len != (size_t)t->cols) view.ptr = NULL;
         int col = 0, used = 0;
         GhosttyStyle style = {0};
-        while (ghostty_render_state_row_cells_next(t->cells)) {
+        while (cells && ghostty_render_state_row_cells_next(t->cells)) {
             int x = col++;
             GhosttyColorRgb fg = colors->foreground, bg = colors->background;
 #define CELL(attr, ptr) ghostty_render_state_row_cells_get(t->cells,GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_##attr,ptr)
@@ -461,8 +478,16 @@ static void draw_rows(App *a, const GhosttyRenderStateColors *colors,
                 paper = caret;
                 ink = paper == a->theme->cursor ? a->theme->cursor_text : base;
             }
-            if (pass != GLYPHS && paper != base) fill(a,(SDL_Rect){t->x+x*cw,y,cw,ch},paper);
-            if (pass == BACKGROUNDS) continue;
+            if (view.ptr && x != caret_x && !(style.flags &
+                (GHOSTTY_STYLE_UNDERLINE_MASK | GHOSTTY_STYLE_FLAG_STRIKETHROUGH)))
+                col = blank_end(t,view.ptr,x,x < caret_x ? caret_x : t->cols);
+            // A text run can span a space with a different background.
+            if (paper != base) {
+                cover(&run.coverage,x,col);
+                run.clear_bg = false;
+                if (pass != GLYPHS) fill(a,(fj_rect){t->x+x*cw,y,(col-x)*cw,ch},paper);
+            }
+            if (col > x+1 || pass == BACKGROUNDS) continue;
             uint8_t bytes[256];
             GhosttyBuffer buf = {.ptr=bytes,.cap=sizeof(bytes)};
             if (style.flags & GHOSTTY_STYLE_FLAG_INVISIBLE) continue;
@@ -470,20 +495,20 @@ static void draw_rows(App *a, const GhosttyRenderStateColors *colors,
             if (result == GHOSTTY_OUT_OF_SPACE) {
                 // A long combining sequence must not make the base letter vanish.
                 GhosttyCell cell;
-                Uint32 base_cp;
+                uint32_t base_cp;
                 if (CELL(RAW,&cell) || ghostty_cell_get(cell,GHOSTTY_CELL_DATA_CODEPOINT,&base_cp) ||
                     !base_cp || base_cp > 0x10ffff) continue;
-                buf.len = SDL_UCS4ToUTF8(base_cp,(char *)bytes) - (char *)bytes;
+                buf.len = fj_utf8_encode(base_cp,(char *)bytes);
             } else if (result || !buf.len) continue;
             if (buf.len == 1 && bytes[0] == ' ' && !(style.flags &
                 (GHOSTTY_STYLE_UNDERLINE_MASK | GHOSTTY_STYLE_FLAG_STRIKETHROUGH))) continue;
             ++used;
             int span = 1;
-            Uint32 cp = bytes[0];
+            uint32_t cp = bytes[0];
             if (bytes[0] >= 128) {
                 const char *str = (const char *)bytes;
                 size_t remaining = buf.len;
-                cp = SDL_StepUTF8(&str,&remaining);
+                cp = fj_utf8_next(&str,&remaining);
                 GhosttyCell cell;
                 GhosttyCellWide wide;
                 if (!CELL(RAW,&cell) && !ghostty_cell_get(cell,GHOSTTY_CELL_DATA_WIDE,&wide)) {
@@ -494,7 +519,8 @@ static void draw_rows(App *a, const GhosttyRenderStateColors *colors,
 #undef CELL
             if ((cp >= 0x2500 && cp <= 0x259f) || (cp >= 0x2800 && cp <= 0x28ff)) {
                 flush(a,&run,y,x,caret_x);
-                draw_cell_graphic(a,cp,(SDL_Rect){t->x+x*cw,y,cw,ch},ink,paper);
+                cover(&run.coverage,x,x+1);
+                draw_cell_graphic(a,cp,(fj_rect){t->x+x*cw,y,cw,ch},ink,paper);
                 continue;
             }
             Face *font = font_for_glyph(&a->fonts,style.flags & 3,cp);
@@ -514,12 +540,25 @@ static void draw_rows(App *a, const GhosttyRenderStateColors *colors,
                 run.flags = style.flags;
                 run.font = font;
                 run.symbol = symbol;
+                // Only direct rendering clears and clips each row separately.
+                run.clear_bg = damage && paper == base;
             } else if (run.end < x) run.bytes[run.len++] = ' ';
             memcpy(run.bytes+run.len,bytes,buf.len);
             run.len += buf.len;
             run.end = x + span;
         }
         flush(a,&run,y,t->cols,caret_x);
+        if (damage) {
+            // Include erased ink as well as the new content. Two distant
+            // narrow edits need not submit the whole width of the window.
+            RowSpan changed = grid->rows[row].coverage;
+            grid->rows[row].coverage = run.coverage;
+            if (grid->valid) {
+                cover(&changed,run.coverage.left,run.coverage.right);
+                if (changed.left < changed.right)
+                    damage_add(damage,(fj_rect){t->x+changed.left*cw,y,(changed.right-changed.left)*cw,ch});
+            }
+        }
         if (scroll && scroll->counts[row]) scroll->counts[row] = (uint16_t)(used+1);
         grid->rows[row].painted = (uint16_t)used;
         painted += used;
@@ -533,24 +572,72 @@ static void draw_rows(App *a, const GhosttyRenderStateColors *colors,
     grid->bg = base;
 }
 
-// Borrow the software renderer's current surface. SDL rebinds it on resize.
-static SDL_Surface *grid_surface(App *a, SDL_Rect view)
+// A full erase can arrive on its own or with the first few lines of a
+// repaint. Check the parsed cells so escapes split across reads work too.
+static bool erased_row(GhosttyCellsView cells)
 {
-    SDL_Surface *s = SDL_GetRenderWindow(a->renderer) ? SDL_GetWindowSurface(a->window) :
-        SDL_GetPointerProperty(SDL_GetRendererProperties(a->renderer),SDL_PROP_RENDERER_SURFACE_POINTER,NULL);
-    if (!s || SDL_MUSTLOCK(s) || s->pitch <= 0 || view.x+view.w > s->w || view.y+view.h > s->h) return NULL;
-    return s;
+    for (size_t i=1; i<cells.len; ++i)
+        if (cells.ptr[i] != cells.ptr[0]) return false;
+    GhosttyCellContentTag kind;
+    bool text, styled;
+    return !ghostty_cell_get(cells.ptr[0],GHOSTTY_CELL_DATA_CONTENT_TAG,&kind) &&
+           kind == GHOSTTY_CELL_CONTENT_CODEPOINT &&
+           !ghostty_cell_get(cells.ptr[0],GHOSTTY_CELL_DATA_HAS_TEXT,&text) && !text &&
+           !ghostty_cell_get(cells.ptr[0],GHOSTTY_CELL_DATA_HAS_STYLING,&styled) && !styled;
+}
+
+static bool clearing(Terminal *t)
+{
+    if (ghostty_render_state_get(t->state,GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR,&t->row)) return false;
+    int row = 0, empty = 0, erased = 0;
+    while (ghostty_render_state_row_iterator_next(t->row)) {
+        GhosttyCellsView cells;
+        if (row >= t->rows ||
+            ghostty_render_state_row_get(t->row,GHOSTTY_RENDER_STATE_ROW_DATA_CELLS_RAW,&cells) ||
+            !cells.ptr || cells.len != (size_t)t->cols) return false;
+        if (erased_row(cells)) {
+            RowSpan old = t->grid.rows[row].coverage;
+            ++empty;
+            erased += old.left < old.right;
+        } else empty = erased = 0;
+        ++row;
+    }
+    // A short blank margin is normal. Hold a completely cleared display
+    // or a trailing gap that just removed at least a quarter of the rows.
+    if (row != t->rows || !erased) return false;
+    if (empty != row && (erased < MAX(2,(row+3)/4) || ticks() < t->input_until)) return false;
+    return !ghostty_render_state_get(t->state,GHOSTTY_RENDER_STATE_DATA_IMAGE_ITERATOR,&t->images) &&
+           !ghostty_render_state_image_iterator_next(t->images);
+}
+
+// Decide before borrowing the framebuffer. The previous pixels stay intact
+// until the replacement arrives, or the original deadline expires.
+bool terminal_update(App *a)
+{
+    Terminal *t = &a->term;
+    uint64_t deadline = t->clear_until_ns;
+    t->clear_until_ns = 0;
+    if (ghostty_render_state_update(t->state,t->vt)) {
+        t->grid.valid = false;
+        return false;
+    }
+    GhosttyRenderStateDirty dirty;
+    if (t->grid.valid && !a->settings.open && !a->notice && !t->sync_start &&
+        (deadline || (!ghostty_render_state_get(t->state,GHOSTTY_RENDER_STATE_DATA_DIRTY,&dirty) &&
+                      dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL)) && clearing(t)) {
+        uint64_t now = fj_time_ns();
+        if (!deadline) deadline = now + 3000000;
+        if (now < deadline) t->clear_until_ns = deadline;
+    }
+    // Updating the render state consumed changes that we have yet to draw.
+    if (deadline && !t->clear_until_ns) t->grid.valid = false;
+    return true;
 }
 
 // Return true when the entire window, including its header, was cleared.
 bool terminal_draw(App *a, Damage *damage)
 {
     Terminal *t = &a->term;
-    if (ghostty_render_state_update(t->state,t->vt)) {
-        t->grid.valid = false;
-        clear_frame(a,a->theme->bg);
-        return true;
-    }
     GhosttyRenderStateCursor cursor = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
     GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
     ghostty_render_state_get(t->state,GHOSTTY_RENDER_STATE_DATA_CURSOR,&cursor);
@@ -558,62 +645,49 @@ bool terminal_draw(App *a, Damage *damage)
     if (a->caret) cursor.visual_style = a->caret->style;
     if (!t->focused) cursor.visual_style = GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW;
     int cw = a->fonts.cw, ch = a->fonts.ch;
-    SDL_Rect view = {t->x,t->y,cw*t->cols,ch*t->rows};
+    fj_rect view = {t->x,t->y,cw*t->cols,ch*t->rows};
     GhosttyRenderStateDirty dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
     ghostty_render_state_get(t->state,GHOSTTY_RENDER_STATE_DATA_DIRTY,&dirty);
     Placements *images = image_placements(a);
     // OSC default colors and reverse video can change without dirty cells.
     if (t->grid.fg != color(colors.foreground) || t->grid.bg != color(colors.background))
         t->grid.valid = false;
-    bool direct = damage && !images && !a->settings.open &&
+    bool direct = !images && !a->settings.open && !a->notice &&
                   view.x+view.w <= a->width && view.y+view.h <= a->height;
     bool full = !direct || !t->grid.valid;
     if (full) clear_frame(a,color(colors.background));
-    SDL_Surface *surface = direct ? grid_surface(a,view) : NULL;
     bool redraw = !full && dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL;
-    bool scrolling = redraw && dense_grid(t) && scroll_grid(a,surface,&colors);
+    bool scrolling = redraw && dense_grid(t) && scroll_grid(a,a->canvas,&colors);
     if (!scrolling && t->grid.scroll) release_grid(&t->grid);
     if (redraw) {
         t->grid.valid = false;
         if (!scrolling) fill(a,view,color(colors.background));
         damage_add(damage,view);
     }
-    // A full-window texture copy costs more than replaying a sparse prompt.
-    bool cached = !damage && dense_grid(t) && !images &&
-                  dirty != GHOSTTY_RENDER_STATE_DIRTY_FULL && target_grid(a);
-    SDL_SetRenderClipRect(a->renderer,&view);
+    fj_clip(a->canvas,&view);
     if (images) {
         draw_images(a,images,GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND);
-        draw_rows(a,&colors,&cursor,BACKGROUNDS,false,NULL);
+        draw_rows(a,&colors,&cursor,BACKGROUNDS,NULL);
         draw_images(a,images,GHOSTTY_IMAGE_LAYER_BELOW_TEXT);
-        draw_rows(a,&colors,&cursor,GLYPHS,false,NULL);
+        draw_rows(a,&colors,&cursor,GLYPHS,NULL);
         draw_images(a,images,GHOSTTY_IMAGE_LAYER_ABOVE_TEXT);
     } else {
-        if (surface && (surface->format == SDL_PIXELFORMAT_XRGB8888 ||
-                        surface->format == SDL_PIXELFORMAT_ARGB8888)) a->canvas = surface;
-        draw_rows(a,&colors,&cursor,BOTH,cached,direct ? damage : NULL);
-        a->canvas = NULL;
+        draw_rows(a,&colors,&cursor,BOTH,direct ? damage : NULL);
     }
     images_finish(t,images);
-    t->grid.valid = direct || cached;
+    t->grid.valid = direct;
     if (dense_grid(t)) t->grid.was_dense = true;
-    if (cached) {
-        SDL_FRect rect;
-        SDL_RectToFRect(&view,&rect);
-        SDL_SetRenderTarget(a->renderer,NULL);
-        SDL_RenderTexture(a->renderer,t->grid.texture,&rect,&rect);
-    }
     if (cursor.visible && cursor.viewport_has_value) {
         int x = t->x + cursor.viewport_x*cw, y = t->y + cursor.viewport_y*ch;
         uint32_t c = colors.cursor_has_value ? color(colors.cursor) : a->theme->cursor;
         // Filled blocks already invert the cell behind the glyph in draw_rows.
         if (cursor.visual_style != GHOSTTY_CURSOR_STYLE_BLOCK) {
-            SDL_SetRenderClipRect(a->renderer,&view);
-            draw_caret(a,cursor.visual_style,(SDL_Rect){x,y,cw,ch},c);
+            fj_clip(a->canvas,&view);
+            draw_caret(a,cursor.visual_style,(fj_rect){x,y,cw,ch},c);
         }
-        SDL_SetTextInputArea(a->window,&(SDL_Rect){x,y,cw,ch},0);
+        fj_set_text_rect(a->window,(fj_rect){x,y,cw,ch});
     }
-    SDL_SetRenderClipRect(a->renderer,NULL);
+    fj_clip(a->canvas,NULL);
     ghostty_render_state_clean(t->state);
     return full;
 }

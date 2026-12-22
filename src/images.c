@@ -1,6 +1,6 @@
 #include "torden.h"
 
-static SDL_Texture *image_texture(App *a, GhosttyKittyGraphics graphics, uint32_t id, uint64_t gen)
+static fj_surface *image_texture(App *a, GhosttyKittyGraphics graphics, uint32_t id, uint64_t gen)
 {
     Terminal *t = &a->term;
     Image *slot = t->cache;
@@ -25,15 +25,14 @@ static SDL_Texture *image_texture(App *a, GhosttyKittyGraphics graphics, uint32_
     if (fmt != GHOSTTY_KITTY_IMAGE_FORMAT_RGB && fmt != GHOSTTY_KITTY_IMAGE_FORMAT_RGBA) return NULL;
     int bpp = fmt == GHOSTTY_KITTY_IMAGE_FORMAT_RGB ? 3 : 4;
     if (w > 16384 || h > 16384 || data.len != (size_t)w*h*bpp) return NULL;
-    SDL_Texture *tex = SDL_CreateTexture(a->renderer,
-        bpp == 3 ? SDL_PIXELFORMAT_RGB24 : SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC,w,h);
+    fj_surface *tex = fj_surface_new((int)w,(int)h);
     if (!tex) return NULL;
-    if (!SDL_SetTextureBlendMode(tex,SDL_BLENDMODE_BLEND) ||
-        !SDL_UpdateTexture(tex,NULL,data.ptr,(int)w*bpp)) {
-        SDL_DestroyTexture(tex);
-        return NULL;
+    for (uint32_t i=0; i<w*h; ++i) {
+        const uint8_t *p = data.ptr + (size_t)i*bpp;
+        uint32_t alpha = bpp == 4 ? p[3] : 255;
+        tex->pixels[i] = (alpha<<24) | p[0]<<16 | p[1]<<8 | p[2];
     }
-    if (slot->texture) SDL_DestroyTexture(slot->texture);
+    if (slot->texture) fj_surface_free(slot->texture);
     *slot = (Image){id,true,gen,tex};
     return tex;
 }
@@ -43,7 +42,7 @@ typedef struct {
     uint64_t generation;
     GhosttyImageLayer layer;
     int32_t z;
-    SDL_FRect src, dst;
+    fj_rect src, dst;
 } Placement;
 
 struct Placements {
@@ -84,12 +83,15 @@ Placements *image_placements(App *a)
         // A tiny image may have many placements. Bound each layer separately.
         if ((unsigned)p.layer >= COUNT(layers) || layers[p.layer] >= 4096) continue;
         if (!w || !h || w > 65535 || h > 65535 || (uint64_t)w*h > 33554432) continue;
-        p.src = (SDL_FRect){(float)sx,(float)sy,(float)sw,(float)sh};
-        p.dst = (SDL_FRect){t->x + (float)col*a->fonts.cw + ox, t->y + (float)row*a->fonts.ch + oy,
-                           (float)w,(float)h};
+        int64_t x = t->x + (int64_t)col*a->fonts.cw + ox;
+        int64_t y = t->y + (int64_t)row*a->fonts.ch + oy;
+        if (x >= a->width || y >= a->height || x+w <= 0 || y+h <= 0 ||
+            sx > 16384 || sy > 16384 || sw > 16384 || sh > 16384) continue;
+        p.src = (fj_rect){(int)sx,(int)sy,(int)sw,(int)sh};
+        p.dst = (fj_rect){(int)x,(int)y,(int)w,(int)h};
         if (count == capacity) {
             capacity = capacity ? capacity * 2 : 8;
-            Placements *more = SDL_realloc(list,sizeof(*list) + capacity*sizeof(p));
+            Placements *more = realloc(list,sizeof(*list) + capacity*sizeof(p));
             if (!more) break;
             list = more;
         }
@@ -98,7 +100,7 @@ Placements *image_placements(App *a)
     }
     if (!list) return NULL;
     if (ghostty_terminal_get(t->vt,GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS,&list->graphics) || !list->graphics) {
-        SDL_free(list);
+        free(list);
         return NULL;
     }
     list->next = 0;
@@ -111,8 +113,8 @@ void draw_images(App *a, Placements *list, GhosttyImageLayer layer)
 {
     while (list->next < list->count && list->items[list->next].layer == layer) {
         Placement *p = &list->items[list->next++];
-        SDL_Texture *tex = image_texture(a,list->graphics,p->id,p->generation);
-        if (tex) SDL_RenderTexture(a->renderer,tex,&p->src,&p->dst);
+        fj_surface *tex = image_texture(a,list->graphics,p->id,p->generation);
+        if (tex) fj_blit(a->canvas,p->dst,tex,&p->src,0xffffff,FJ_LINEAR);
     }
 }
 
@@ -125,9 +127,9 @@ void images_finish(Terminal *t, Placements *list)
         Image *entry = &t->cache[i];
         if (entry->used) entry->used = false;
         else if (entry->texture) {
-            SDL_DestroyTexture(entry->texture);
+            fj_surface_free(entry->texture);
             entry->texture = NULL;
         }
     }
-    SDL_free(list);
+    free(list);
 }

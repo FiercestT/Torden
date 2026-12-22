@@ -12,9 +12,8 @@
 ## Features
 
 ✅ Fast as s\*\*\* (see [benchmarks](#benchmarks)).\
-✅ Light on RAM: ~5 MB in a fresh window, ~12 MB in 1080p TUI.\
+✅ Light on RAM: about 3–7 MiB.\
 ✅ Native C17 with [libghostty-vt](https://github.com/ghostty-org/ghostty).\
-✅ Software rendering.\
 ✅ Your choice of shell.\
 ✅ Up to 10,000 lines of scrollback (the first error is up there somewhere).\
 ✅ True color and 217 built-in themes (yours is probably in there).\
@@ -64,7 +63,9 @@ After installing, launch from the application menu or `~/.local/bin/torden`. You
 
 ## Build from source
 
-Requires Python 3.9+, CMake 3.21+ and a C17 compiler (MSVC on Windows, Xcode on macOS). Linux builds need Fontconfig, FreeType, HarfBuzz and [SDL’s Linux build dependencies](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies). Musl builds also need Zig 0.17.x. AppImage packaging needs squashfs-tools.
+Requires Git, Python 3.9+, CMake 3.21+ and a C17 compiler (MSVC on Windows, Xcode on macOS).
+
+Linux builds need pkg-config, Fontconfig, FreeType, HarfBuzz, XCB (SHM and XKB), xkbcommon (including X11), Wayland client and cursor libraries, `wayland-scanner` and wayland-protocols 1.31+. Musl builds also need Zig 0.17.x. AppImage packaging needs squashfs-tools.
 
 ```sh
 python3 tools/build.py              # Build for this OS
@@ -75,36 +76,36 @@ python3 tools/build.py --help       # All options
 
 ## Benchmarks
 
-JetBrains Mono 12 pt, 120 × 30 cells. Torden 1.0.0.
+JetBrains Mono 12 pt, 120 × 30 cells. Torden 1.0.1 (Torden now uses [Fjord](https://github.com/FiercestT/Fjord), a native lightweight windowing library).
 
-Measurements are based on when it appears on screen, not synthetic throughput, which Torden wins across the board.
+Measurements are based on when it appears on screen, not synthetic throughput, which Torden also wins across the board.
 
 ### Windows 11
 
 | Terminal | First Frame (ms) | Idle RAM (MiB) | RAM After Print (MiB) | Input Latency (ms) | Print 10k Colored Lines (ms) | Full Screen Rewrite (ms) |
 |:--|--:|--:|--:|--:|--:|--:|
-| Torden (Software) | **123.0** | **8.0** | **9.6** | 4.62 | **19.91** | **4.72** |
-| Windows Terminal (GPU) | 283.7 | 39.8 | 49.4 | **2.14** | 23.47 | 5.45 |
-| WezTerm (GPU) | 327.2 | 102.3 | 150.1 | 31.96 | 88.24 | 34.83 |
-| Alacritty (GPU) | 325.8 | 118.0 | 149.5 | 13.15 | 143.06 | 16.75 |
+| Torden 1.0.1 (Software) | **117.6** | **7.1** | **8.5** | **1.43** | **17.39** | **2.01** |
+| Windows Terminal (GPU) | 294.1 | 48.0 | 57.5 | 2.43 | 23.42 | 6.27 |
+| WezTerm (GPU) | 330.5 | 102.0 | 149.4 | 29.76 | 86.53 | 33.56 |
+| Alacritty (GPU) | 332.8 | 117.7 | 148.9 | 15.09 | 142.52 | 16.94 |
 
 ### Fedora 44 (Wayland)
 
 | Terminal | First Frame (ms) | Idle RAM (MiB) | RAM After Print (MiB) | Input Latency (ms) | Print 10k Colored Lines (ms) | Full Screen Rewrite (ms) |
 |:--|--:|--:|--:|--:|--:|--:|
-| Torden (Software) | **169.7** | **5.2** | **6.7** | **9.50** | **35.22** | **9.47** |
-| Ghostty (GPU) | 296.4 | 53.8 | 64.9 | 11.64 | 50.25 | 11.19 |
-| kitty (GPU) | 231.4 | 70.4 | 107.0 | 15.50 | 61.23 | 15.25 |
-| WezTerm (GPU) | 232.4 | 69.0 | 81.9 | 32.00 | 78.34 | 15.26 |
-| Alacritty (GPU) | 213.1 | 31.2 | 59.2 | 11.64 | 53.93 | 10.76 |
+| Torden 1.0.1 (Software) | **151.7** | **4.2** | **5.3** | **10.22** | **23.82** | **9.73** |
+| Ghostty (GPU) | 296.8 | 53.5 | 64.6 | 11.53 | 49.48 | 11.37 |
+| kitty (GPU) | 231.4 | 71.4 | 107.9 | 15.60 | 61.89 | 15.75 |
+| WezTerm (GPU) | 229.0 | 68.8 | 82.7 | 31.77 | 78.02 | 14.35 |
+| Alacritty (GPU) | 215.3 | 31.5 | 59.7 | 12.52 | 48.00 | 11.86 |
 
-### Fedora 44 (X11 - XWayland)
+### Fedora 44 (X11 via XWayland)
 
 | Terminal | First Frame (ms) | Idle RAM (MiB) | RAM After Print (MiB) | Input Latency (ms) | Print 10k Colored Lines (ms) | Full Screen Rewrite (ms) |
 |:--|--:|--:|--:|--:|--:|--:|
-| Torden (Software) | 170.8 | **5.5** | **7.0** | **10.19** | **37.96** | 13.14 |
-| Ghostty (GPU) | 290.3 | 55.0 | 65.9 | 10.90 | 44.52 | **11.54** |
-| kitty (GPU) | 246.5 | 70.3 | 106.8 | 13.68 | 57.66 | 14.10 |
-| WezTerm (GPU) | **162.5** | 65.0 | 78.8 | 45.45 | 96.06 | 16.09 |
-| Alacritty (GPU) | 237.3 | 30.4 | 58.4 | 12.86 | 56.80 | 12.44 |
-| xterm (Software) | 163.3 | 6.1 | 38.8 | 12.78 | 60.40 | 13.31 |
+| Torden 1.0.1 (Software) | **151.2** | **3.9** | **5.1** | **11.74** | **26.26** | 12.18 |
+| Ghostty (GPU) | 288.9 | 54.3 | 65.3 | **11.74** | 46.60 | **11.97** |
+| kitty (GPU) | 247.9 | 71.2 | 107.8 | 15.98 | 59.35 | 16.33 |
+| WezTerm (GPU) | 163.2 | 65.4 | 80.0 | 45.78 | 78.05 | 16.70 |
+| Alacritty (GPU) | 231.0 | 30.8 | 59.1 | 12.52 | 58.80 | 12.12 |
+| xterm (Software) | 161.9 | 6.1 | 38.8 | 12.75 | 59.60 | 13.15 |

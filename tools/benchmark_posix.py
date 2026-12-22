@@ -22,26 +22,23 @@ def find(name):
         return None
     if name == "torden":
         local = ROOT / "build" / ("macos/Torden.app/Contents/MacOS/Torden" if MAC else "linux-x64/Torden")
-        if local.is_file():
-            return local
+        return local if local.is_file() else None
     if MAC:
-        bundle = {"torden": "Torden", "alacritty": "Alacritty", "ghostty": "Ghostty",
+        bundle = {"alacritty": "Alacritty", "ghostty": "Ghostty",
                   "kitty": "kitty", "wezterm": "WezTerm"}.get(name)
-        executable = {"torden": "Torden", "wezterm": "wezterm-gui"}.get(name, name)
+        executable = "wezterm-gui" if name == "wezterm" else name
         for apps in (Path.home() / "Applications", Path("/Applications")):
             binary = apps / f"{bundle}.app/Contents/MacOS" / executable
             if binary.is_file():
                 return binary
     path = shutil.which("wezterm-gui" if name == "wezterm" else name)
-    if not path and name == "torden":
-        path = shutil.which("Torden")
     return Path(path) if path else None
 
 
 def command(name, exe, home, backend):
     shell = "/bin/bash"
     cfg = home / ".config"
-    if name == "torden":
+    if name in ("torden", "baseline"):
         prefs = (home / "Library/Application Support" if MAC else cfg) / "Torden"
         prefs.mkdir(parents=True, exist_ok=True)
         (prefs / "font").write_text("JetBrains Mono\n12\n")
@@ -84,18 +81,18 @@ def command(name, exe, home, backend):
 
 
 @contextmanager
-def launch(name, exe, folder, prompt, backend):
+def launch(name, exe, folder, prompt, backend, virtual=None):
     if MAC and backend != "auto":
         raise RuntimeError("Use --backend auto for macOS.")
     if not MAC and backend == "auto":
         backend = "wayland" if os.getenv("WAYLAND_DISPLAY") and name != "xterm" else "x11"
     if backend == "wayland" and (name == "xterm" or not os.getenv("WAYLAND_DISPLAY")
-                                 or "GNOME" not in os.getenv("XDG_CURRENT_DESKTOP", "").upper()):
+                                 or (not virtual and "GNOME" not in os.getenv("XDG_CURRENT_DESKTOP", "").upper())):
         raise RuntimeError("Native Wayland tests require GNOME and a Wayland terminal.")
     if backend == "x11" and not os.getenv("DISPLAY"):
         raise RuntimeError("X11 tests require DISPLAY.")
     env = {k: v for k, v in os.environ.items() if not k.startswith(
-        ("TERM", "GHOSTTY", "ALACRITTY", "WEZTERM", "KITTY", "SDL_", "BASH_FUNC_"))
+        ("TERM", "GHOSTTY", "ALACRITTY", "WEZTERM", "KITTY", "SDL_", "FJORD_", "BASH_FUNC_"))
         and k not in ("PS1", "PROMPT_COMMAND", "ENV", "BASH_ENV", "SSH_AUTH_SOCK")}
     home = folder.parent
     env.update(HOME=str(home), CFFIXED_USER_HOME=str(home), SHELL="/bin/bash",
@@ -106,7 +103,7 @@ def launch(name, exe, folder, prompt, backend):
             env.pop("WAYLAND_DISPLAY", None)
             # Xlib otherwise searches the empty benchmark home for its cookie.
             env.setdefault("XAUTHORITY", str(Path.home() / ".Xauthority"))
-        env.update(SDL_VIDEO_DRIVER=backend, GDK_BACKEND=backend, WINIT_UNIX_BACKEND=backend,
+        env.update(SDL_VIDEO_DRIVER=backend, FJORD_BACKEND=backend, GDK_BACKEND=backend, WINIT_UNIX_BACKEND=backend,
                    XDG_SESSION_TYPE=backend)
         fonts = ROOT / "assets/fonts"
         config = home / "fonts.conf"
@@ -143,7 +140,7 @@ printf "%s\n" "$$" > "$BENCH_DIR/shell.pid"
 
         @contextmanager
         def keyboard():
-            with _keyboard(proc.pid) as send:
+            with (virtual.keyboard(proc.pid) if virtual else _keyboard(proc.pid)) as send:
                 if proc.poll() is not None or shell != shell_pid(proc.pid):
                     raise RuntimeError("Shell ownership changed.")
                 send()  # The first Right arrow invokes the private Readline binding.

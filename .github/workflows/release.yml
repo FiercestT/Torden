@@ -22,6 +22,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
+      - name: Read the Fjord source pin
+        id: fjord
+        shell: bash
+        run: echo "revision=$(cat tools/fjord.rev)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: FiercestT/Fjord
+          ref: ${{ steps.fjord.outputs.revision }}
+          path: .fjord
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with: { python-version: '3.13' }
       - if: runner.os != 'macOS'
@@ -33,14 +43,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build squashfs-tools libfontconfig-dev libharfbuzz-dev libfreetype-dev \
-            libx11-dev libxext-dev libxrandr-dev libxfixes-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev \
-            libxkbcommon-dev libwayland-dev libdecor-0-dev wayland-protocols libegl-dev libgl-dev
-          # Use Zig's glibc headers and linker stubs for Torden and SDL. Keep
+            pkg-config libxcb1-dev libxcb-shm0-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libwayland-bin wayland-protocols
+          # Use Zig's glibc headers and linker stubs for Torden and Fjord. Keep
           # the host's X11, Wayland and font headers after the target headers.
           {
             echo "CC=$ZIG_DIR/zig cc -target x86_64-linux-gnu.2.28 -idirafter /usr/include/x86_64-linux-gnu -idirafter /usr/include"
             echo "CMAKE_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu"
-            echo "LDFLAGS=-Wl,--strip-debug"
+            # Ubuntu's shared libraries use its newer libc internally. The
+            # AppImage links to the user's copies, checked on glibc 2.28 below.
+            echo "LDFLAGS=-Wl,--strip-debug,--allow-shlib-undefined"
           } >> "$GITHUB_ENV"
       - if: matrix.target != 'musl'
         run: python tools/build.py --package dist
@@ -48,7 +60,8 @@ jobs:
         name: Test the packaged AppImage on glibc 2.28
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/tests:/tests:ro" almalinux:8 bash -ec '
-            dnf -qy install python39 fontconfig harfbuzz freetype dejavu-sans-mono-fonts
+            dnf -qy install python39 fontconfig harfbuzz freetype dejavu-sans-mono-fonts \
+              libxcb libxkbcommon-x11 libwayland-client libwayland-cursor
             test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.28"
             LD_BIND_NOW=1 python3.9 /tests/check_pty.py /dist/Torden-x86_64.AppImage
           '
@@ -62,8 +75,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src" -v "$ZIG_DIR:/opt/zig:ro" -w /src -e TORDEN_RELEASE_TAG alpine:3.25 sh -ec '
             apk add --no-cache build-base cmake ninja python3 bash font-dejavu squashfs-tools fontconfig-dev freetype-dev harfbuzz-dev \
-              libx11-dev libxext-dev libxrandr-dev libxfixes-dev libxcursor-dev libxi-dev libxscrnsaver-dev libxtst-dev \
-              libxkbcommon-dev wayland-dev wayland-protocols libdecor-dev mesa-dev
+              pkgconf libxcb-dev libxkbcommon-dev wayland-dev wayland-protocols
             export PATH=/opt/zig:$PATH
             python3 tools/build.py --install --package dist
             python3 tests/check_pty.py "$HOME/.local/bin/torden"

@@ -1,5 +1,6 @@
 #include "assets.h"
-#include <SDL3/SDL_surface.h>
+#include <fjord.h>
+#include <stdlib.h>
 #include <ghostty/vt.h>
 #include <limits.h>
 #include <string.h>
@@ -8,11 +9,11 @@
 // 16 megapixels of 16-bit RGBA plus scanline overhead, even for scratch data.
 static void *png_resize(void *ptr, size_t size)
 {
-    return size <= 144u * 1024 * 1024 ? SDL_realloc(ptr,size) : NULL;
+    return size <= 144u * 1024 * 1024 ? realloc(ptr,size) : NULL;
 }
 #define STBI_MALLOC(n) png_resize(NULL,n)
 #define STBI_REALLOC(p,n) png_resize(p,n)
-#define STBI_FREE(p) SDL_free(p)
+#define STBI_FREE(p) free(p)
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_NO_STDIO
@@ -49,15 +50,15 @@ void images_init(void)
     ghostty_sys_set(GHOSTTY_SYS_OPT_DECODE_PNG,(const void *)decode);
 }
 
-SDL_Surface *read_icon(void)
+fj_surface *read_icon(void)
 {
     int w, h;
     unsigned char *pixels = stbi_load_from_memory(torden_icon.data,(int)torden_icon.length,&w,&h,NULL,4);
     if (!pixels) return NULL;
-    SDL_Surface *surface = SDL_CreateSurface(w,h,SDL_PIXELFORMAT_RGBA32);
-    if (surface) {
-        for (int y=0; y<h; ++y)
-            memcpy((uint8_t *)surface->pixels + y*surface->pitch,pixels + y*w*4,(size_t)w*4);
+    fj_surface *surface = fj_surface_new(w,h);
+    if (surface) for (int i=0; i<w*h; ++i) {
+        const unsigned char *p = pixels + i*4;
+        surface->pixels[i] = (uint32_t)p[3]<<24 | p[0]<<16 | p[1]<<8 | p[2];
     }
     stbi_image_free(pixels);
     return surface;

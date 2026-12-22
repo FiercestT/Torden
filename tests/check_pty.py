@@ -32,6 +32,14 @@ def probe():
     # text back to the shell. Only the cursor report should be returned.
     round_trip(b"\x1b]2;test title\x07\x1b[21t", b"\x1b[3;10R")
     write_all(b"\x1b]0;\x1b\\")
+    # Cross multiple PTY reads and the output queue limit. Cursor reports
+    # interleaved with the text must arrive in order, including the last one.
+    blocks, replies = [], []
+    for i in range(64):
+        count = i % 8 + 1
+        blocks.append(b"\r12345678" * 455 + b"\r" + b"x" * count + b"\x1b[6n")
+        replies.append(f"\x1b[1;{count + 1}R".encode())
+    round_trip(b"\x1b[H" + b"".join(blocks) + b"\r", b"".join(replies) + b"\x1b[1;1R")
     # Force scrollback eviction and split both a UTF-8 character and CSI.
     chunk = b"\x1b[36mTorden\x1b[0m \xe2\x86\x92 " + b"log " * 14 + b"\r\n"
     write_all(chunk * 15000)
@@ -90,7 +98,7 @@ def check(path):
                    SHELL="/bin/zsh" if mac else "/bin/bash", TORDEN_CHECK_DIRECTORY=str(folder),
                    TORDEN_CHECK_PYTHON=sys.executable, TORDEN_CHECK_SCRIPT=str(Path(__file__).resolve()),
                    TORDEN_CHECK_RESULT=str(result))
-        env.setdefault("SDL_VIDEO_DRIVER", "dummy")
+        env.setdefault("FJORD_BACKEND", "memory")
         if sys.platform == "linux" and not Path("/dev/fuse").exists():
             env.setdefault("APPIMAGE_EXTRACT_AND_RUN", "1")
         appimage = path.suffix == ".AppImage"

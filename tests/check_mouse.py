@@ -38,7 +38,7 @@ def check(hwnd):
     def expect(label, captured):
         info = GuiThreadInfo()
         info.size = ctypes.sizeof(info)
-        # The window procedure queues input for Torden's SDL event loop.
+        # The window procedure queues input for the Fjord event loop.
         deadline = time.monotonic() + 1
         while time.monotonic() < deadline:
             time.sleep(0.05)
@@ -92,13 +92,12 @@ def main(exe, home):
         while not hwnd and time.monotonic() < deadline:
             hwnd = next((w for w in desktop.EnumDesktopWindows()
                          if win32process.GetWindowThreadProcessId(w)[1] == pid
-                         and win32gui.IsWindowVisible(w) and win32gui.GetClassName(w) == "SDL_app"), None)
+                         and win32gui.IsWindowVisible(w) and win32gui.GetClassName(w) == "Fjord.NativeWindow.1"), None)
             if not hwnd:
                 time.sleep(0.05)
         if not hwnd:
             raise RuntimeError("Torden window did not open")
-        # SDL can sample the real cursor before processing a synthetic press.
-        # Put the private window's test cell under it, even near a screen edge.
+        # Put the private window's test cell under the actual cursor.
         win32gui.SetWindowPos(hwnd, 0, cursor_x-80, cursor_y-120, 0, 0,
                               win.SWP_NOSIZE | win.SWP_NOZORDER | win.SWP_NOACTIVATE)
         check(hwnd)

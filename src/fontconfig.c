@@ -3,6 +3,8 @@
 
 void system_fonts(Fonts *fonts)
 {
+    // The first font listing initializes Fontconfig's process-wide cache.
+    atexit(FcFini);
     FcPattern *filter = FcPatternCreate();
     FcPatternAddBool(filter, FC_SCALABLE, FcTrue);
     FcObjectSet *fields = FcObjectSetBuild(FC_FAMILY, FC_SPACING, NULL);

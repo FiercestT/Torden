@@ -160,7 +160,7 @@ def wait_window(find):
 
 
 @contextmanager
-def x11(pid=None):
+def x11(pid=None, window_id=None):
     import numpy as np
     from Xlib import X, display
 
@@ -175,7 +175,7 @@ def x11(pid=None):
                 if pid is None or (prop and prop.value[0] == pid):
                     return window
 
-        window = wait_window(focused)
+        window = connection.create_resource_object("window", window_id) if window_id else wait_window(focused)
         size = window.get_geometry()
 
         def read(timeout):
@@ -214,8 +214,10 @@ def macos(pid=None):
 
 
 @contextmanager
-def capture(hwnd=None, *, monitor=False):
-    if os.name == "nt":
+def capture(hwnd=None, *, monitor=False, x11_window=None):
+    if x11_window:
+        source = x11(window_id=x11_window)
+    elif os.name == "nt":
         source = windows(hwnd)
     elif sys.platform == "darwin":
         source = macos(hwnd)

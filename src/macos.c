@@ -72,7 +72,7 @@ Face system_face(const char *name, float size, int style, bool ligatures)
         char path[PATH_MAX];
         if (CFURLGetFileSystemRepresentation(url,true,(UInt8 *)path,sizeof(path))) {
             const char *ext = strrchr(path,'.');
-            bool collection = ext && (!SDL_strcasecmp(ext,".ttc") || !SDL_strcasecmp(ext,".otc"));
+            bool collection = ext && (!strcasecmp(ext,".ttc") || !strcasecmp(ext,".otc"));
             int index = collection ? collection_index(font,url) : 0;
             if (index >= 0) face = font_file(path,size,index,ligatures);
         }

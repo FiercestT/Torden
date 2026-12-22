@@ -34,7 +34,6 @@ ROOT = Path(__file__).resolve().parents[1]
 CMD = Path(api.GetSystemDirectory()) / "cmd.exe"
 FONTS = ROOT / "assets/fonts"
 APPS = {
-    "torden": ("Torden", "Torden.exe"),
     "alacritty": ("Alacritty", "alacritty.exe"),
     "wezterm": ("WezTerm", "wezterm-gui.exe"),
     "windows-terminal": ("Windows Terminal", "WindowsTerminal.exe"),
@@ -55,12 +54,14 @@ def _portable(exe):
 
 
 def find(name):
+    if name == "torden":
+        return ROOT / "build/win-x64/Torden.exe"
     if name not in APPS:
-        raise RuntimeError("Windows supports --torden, --alacritty, --wezterm and --windows-terminal.")
+        raise RuntimeError("Windows supports --torden, --baseline EXE, --alacritty, --wezterm and --windows-terminal.")
     directory, binary = APPS[name]
     user = Path(os.environ["LOCALAPPDATA"]) / "Programs"
     system = Path(os.environ["ProgramFiles"])
-    paths = [ROOT / "build/win-x64", user / directory] if name == "torden" else []
+    paths = []
     paths.extend(Path(p.strip('"')) for p in os.get_exec_path())
     paths.extend([system / directory, user / directory, Path.home() / "scoop/apps" / name / "current"])
     if name == "windows-terminal":
@@ -116,7 +117,7 @@ def _windows_terminal(exe, home):
 
 
 def _command(name, exe, home, cleanup):
-    if name == "torden":
+    if name in ("torden", "baseline"):
         # Torden launches the system cmd.exe without /d. Refuse startup hooks.
         for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
             try:
@@ -192,7 +193,7 @@ def launch(name, exe, folder, prompt, backend):
     with ExitStack() as cleanup:
         args = _command(name, exe.resolve(strict=True), home, cleanup)
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith(("WT_", "SDL_", "TERM", "WEZTERM_", "ALACRITTY_", "XDG_"))}
+               if not k.startswith(("WT_", "SDL_", "FJORD_", "TERM", "WEZTERM_", "ALACRITTY_", "XDG_"))}
         paths = ("APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOME", "TEMP", "TMP", "XDG_CONFIG_HOME",
                  "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR")
         if name != "windows-terminal":  # WT uses .portable and needs the OS's known folders.

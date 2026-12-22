@@ -2,7 +2,7 @@
 
 // Box Drawing and Block Elements are pieces of a continuous grid. A font's
 // line gap, bearings or fallback size must never change their endpoints.
-static void block(App *a, Uint32 cp, SDL_Rect r, uint32_t fg, uint32_t bg)
+static void block(App *a, uint32_t cp, fj_rect r, uint32_t fg, uint32_t bg)
 {
     int w = r.w, h = r.h;
     if (cp >= 0x2596) {
@@ -12,7 +12,7 @@ static void block(App *a, Uint32 cp, SDL_Rect r, uint32_t fg, uint32_t bg)
         int ys[] = {r.y,r.y+h/2,r.y+h};
         for (int i=0; i<4; ++i) if (masks[cp-0x2596] & (1u<<i)) {
             int x = i%2, y = i/2;
-            fill(a,(SDL_Rect){xs[x],ys[y],xs[x+1]-xs[x],ys[y+1]-ys[y]},fg);
+            fill(a,(fj_rect){xs[x],ys[y],xs[x+1]-xs[x],ys[y+1]-ys[y]},fg);
         }
         return;
     }
@@ -21,13 +21,13 @@ static void block(App *a, Uint32 cp, SDL_Rect r, uint32_t fg, uint32_t bg)
         r.h = (h*(int)(cp-0x2580)+4)/8;
         r.y += h-r.h;
     } else if (cp <= 0x258f) {
-        r.w = SDL_max(1,(w*(int)(0x2590-cp)+4)/8);
+        r.w = MAX(1,(w*(int)(0x2590-cp)+4)/8);
     } else if (cp == 0x2590 || cp == 0x2595) {
         // Right half and right eighth (Herdr's scrollbar), aligned to the right edge.
-        r.w = cp == 0x2590 ? w-(w+1)/2 : SDL_max(1,(w+4)/8);
+        r.w = cp == 0x2590 ? w-(w+1)/2 : MAX(1,(w+4)/8);
         r.x += w-r.w;
     } else if (cp == 0x2594) {
-        r.h = SDL_max(1,(h+4)/8);
+        r.h = MAX(1,(h+4)/8);
     } else {
         fg = blend(bg,fg,25*(cp-0x2590));
     }
@@ -54,7 +54,7 @@ static const char arms[128][5] = {
     /* 257c */ "1200","0012","2100","0021",
 };
 
-static void junction(App *a, SDL_Rect r, const char *s, int light, int heavy, uint32_t fg)
+static void junction(App *a, fj_rect r, const char *s, int light, int heavy, uint32_t fg)
 {
     for (int dir=0; dir<4; ++dir) {
         if (s[dir] == '0') continue;
@@ -63,7 +63,7 @@ static void junction(App *a, SDL_Rect r, const char *s, int light, int heavy, ui
         int thickness = s[dir] == '2' ? heavy : light;
         int offset = s[dir] == '3' ? light : 0;
         int perpendicular = vertical ? 0 : 2;
-        char cross = SDL_max(s[perpendicular],s[perpendicular+1]);
+        char cross = MAX(s[perpendicular],s[perpendicular+1]);
         int join = cross == '2' ? heavy : light;
         for (int lane=-offset; lane<=offset; lane+=2*light) {
             int center = (length-join+1)/2;
@@ -76,46 +76,46 @@ static void junction(App *a, SDL_Rect r, const char *s, int light, int heavy, ui
             int start = positive ? center : 0;
             int end = positive ? length : center+join;
             int side = (across-thickness+1)/2 + lane;
-            SDL_Rect arm = vertical ? (SDL_Rect){r.x+side,r.y+start,thickness,end-start}
-                                    : (SDL_Rect){r.x+start,r.y+side,end-start,thickness};
+            fj_rect arm = vertical ? (fj_rect){r.x+side,r.y+start,thickness,end-start}
+                                    : (fj_rect){r.x+start,r.y+side,end-start,thickness};
             fill(a,arm,fg);
         }
     }
 }
 
-static void curve(App *a, Uint32 cp, SDL_Rect r, int stroke, uint32_t fg)
+static void curve(App *a, uint32_t cp, fj_rect r, int stroke, uint32_t fg)
 {
     int sx = (cp == 0x256d || cp == 0x2570) ? 1 : -1;
     int sy = cp <= 0x256e ? 1 : -1;
     int cx = r.x+(r.w-stroke+1)/2, cy = r.y+(r.h-stroke+1)/2;
-    int radius = SDL_max(1,(SDL_min(r.w,r.h)-stroke)/2);
+    int radius = MAX(1,(MIN(r.w,r.h)-stroke)/2);
     int x = cx + sx*radius, y = cy + sy*radius;
     int left = sx > 0 ? x : r.x, top = sy > 0 ? y : r.y;
-    fill(a,(SDL_Rect){left,cy,(sx > 0 ? r.x+r.w : x+stroke)-left,stroke},fg);
-    fill(a,(SDL_Rect){cx,top,stroke,(sy > 0 ? r.y+r.h : y+stroke)-top},fg);
+    fill(a,(fj_rect){left,cy,(sx > 0 ? r.x+r.w : x+stroke)-left,stroke},fg);
+    fill(a,(fj_rect){cx,top,stroke,(sy > 0 ? r.y+r.h : y+stroke)-top},fg);
     for (int i=0; i<=radius; ++i) {
-        int d = (int)SDL_roundf(SDL_sqrtf((float)(radius*radius-i*i)));
-        fill(a,(SDL_Rect){x-sx*i,y-sy*d,stroke,stroke},fg);
-        fill(a,(SDL_Rect){x-sx*d,y-sy*i,stroke,stroke},fg);
+        int d = (int)roundf(sqrtf((float)(radius*radius-i*i)));
+        fill(a,(fj_rect){x-sx*i,y-sy*d,stroke,stroke},fg);
+        fill(a,(fj_rect){x-sx*d,y-sy*i,stroke,stroke},fg);
     }
 }
 
-void draw_cell_graphic(App *a, Uint32 cp, SDL_Rect r, uint32_t fg, uint32_t bg)
+void draw_cell_graphic(App *a, uint32_t cp, fj_rect r, uint32_t fg, uint32_t bg)
 {
     if (cp >= 0x2800) {
         // Stable dot positions across all 256 Braille patterns.
         static const unsigned bits[] = {1,8,2,16,4,32,64,128};
-        int dot = SDL_max(1,SDL_min((r.w+2)/4,(r.h+2)/8));
+        int dot = MAX(1,MIN((r.w+2)/4,(r.h+2)/8));
         for (int k=0; k<8; ++k) if (cp & bits[k]) {
             int x = r.x + ((2*(k%2)+1)*r.w-2*dot+2)/4;
             int y = r.y + ((2*(k/2)+1)*r.h-4*dot+4)/8;
-            fill(a,(SDL_Rect){x,y,dot,dot},fg);
+            fill(a,(fj_rect){x,y,dot,dot},fg);
         }
     } else if (cp >= 0x2580) {
         block(a,cp,r,fg,bg);
     } else {
-        int light = SDL_clamp((r.h+12)/24,1,r.w/3);
-        int heavy = SDL_clamp((r.h+4)/8,light+1,r.w);
+        int light = CLAMP((r.h+12)/24,1,r.w/3);
+        int heavy = CLAMP((r.h+4)/8,light+1,r.w);
         if (cp >= 0x256d && cp <= 0x2570) {
             curve(a,cp,r,light,fg);
         } else if (cp >= 0x2571 && cp <= 0x2573) {
@@ -128,9 +128,9 @@ void draw_cell_graphic(App *a, Uint32 cp, SDL_Rect r, uint32_t fg, uint32_t bg)
             int length = vertical ? r.h : r.w;
             for (int i=0; i<parts; ++i) {
                 int start = i*length/parts;
-                int len = SDL_max(1,(i+1)*length/parts-start-light);
-                fill(a,vertical ? (SDL_Rect){r.x+(r.w-stroke+1)/2,r.y+start,stroke,len}
-                                : (SDL_Rect){r.x+start,r.y+(r.h-stroke+1)/2,len,stroke},fg);
+                int len = MAX(1,(i+1)*length/parts-start-light);
+                fill(a,vertical ? (fj_rect){r.x+(r.w-stroke+1)/2,r.y+start,stroke,len}
+                                : (fj_rect){r.x+start,r.y+(r.h-stroke+1)/2,len,stroke},fg);
             }
         } else {
             junction(a,r,arms[cp-0x2500],light,heavy,fg);

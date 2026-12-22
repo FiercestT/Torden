@@ -2,10 +2,14 @@
 
   python tools/benchmark.py --kitty --alacritty --torden --rounds 10
   python tools/benchmark.py --torden --rounds 1
+  python tools/benchmark.py --torden --baseline /path/to/SDL/Torden --rounds 10 --latency
+  python tools/benchmark.py --torden --loaded --rounds 6
+  python tools/benchmark.py --torden --backend wayland --virtual
   python tools/benchmark.py --torden /path/to/Torden --backend x11 --best --json runs.json
 
 Select one or more terminals. Each flag accepts an optional executable path.
-Torden prefers the local build. With no flags, measure output here instead.
+--torden selects this checkout's build. --baseline takes the old SDL
+executable. With no flags, measure output here instead.
 Use a quiet desktop, 100% scaling and enough room for a 120x30 window.
 The benchmark sends Right arrows. On GNOME it samples the primary display
 at startup and the focused window thereafter. Results contain timings and
@@ -15,7 +19,11 @@ Each launch measures the first visible shell prompt, idle private RAM after
 800 ms, input to visible response, 10,000 colored lines, full-screen rewrites
 and private RAM after 1 s. Shell and workload processes are excluded. Input
 and rewrite scores are medians of eight events after two warm-ups. Launch
-order rotates each round. The README uses --rounds 10 --best for every app.
+order rotates each round. The comparison reports medians by default.
+--latency also pools scored keys across launches and reports the median
+and nearest-rank p95 for delivery to the child and the captured response.
+--loaded runs a separate input test during continuous colored output. It
+scores 12 keys per launch after two warm-ups and reports the writer's rate.
 
 Requires NumPy, psutil and the following platform dependencies:
   Windows: 64-bit Python 3.10+, windows-capture 2.0.1+ and pywin32.
@@ -23,6 +31,7 @@ Requires NumPy, psutil and the following platform dependencies:
            use WindowsTerminal.exe from an unpacked portable ZIP.
   GNOME: Bash, PyGObject, GStreamer with PipeWire and the Mutter desktop APIs
   Other X11 desktops: Bash and python-xlib
+  Linux --virtual: Bash, python-xlib, Xvfb and (for Wayland) Weston
   macOS: Pillow 12.1+, pyobjc-framework-Quartz, JetBrains Mono and
          permission to record windows and deliver keyboard events
 """
@@ -232,13 +241,16 @@ def interactive():
     print(f"Full-screen rewrite:  {median(after):.2f} ms after logs ({median(before):.2f} ms before)")
 
 
-APPS = {"torden": "Torden", "kitty": "kitty", "alacritty": "Alacritty", "ghostty": "Ghostty",
+APPS = {"torden": "Torden (Fjord)", "baseline": "Torden (SDL)",
+        "kitty": "kitty", "alacritty": "Alacritty", "ghostty": "Ghostty",
         "wezterm": "WezTerm", "xterm": "xterm", "windows-terminal": "Windows Terminal"}
 GRID = (120, 30)
 # Frame 0 is the shell prompt, frame 1 is the probe's ready signal.
 KEY_FRAMES = range(2, 12)
+LOADED_FRAMES = range(2, 16)
 LOG_FRAME = 12
 REWRITES = range(13, 23)
+WARMUP_EVENTS = 2
 METRICS = {"first_ms": "First Frame (ms)", "idle_mib": "Idle RAM (MiB)",
            "after_mib": "RAM After Print (MiB)", "input_ms": "Input Latency (ms)",
            "print_ms": "Print 10k Colored Lines (ms)", "rewrite_ms": "Full Screen Rewrite (ms)"}
@@ -291,9 +303,56 @@ def right_arrow():
             raise RuntimeError("Unexpected key or focus change")
 
 
+def loaded_keys(marks, events):
+    """Keep writing to rows 3–28, leaving both response markers intact."""
+    from threading import Event, Lock, Thread
+
+    rows = [f"\033[{3 + i % 26};1H".encode() + line[:-2].encode()
+            for i, line in enumerate(islice(logs(), 1280))]
+    batches = [b"".join(rows[i:i + 8]) for i in range(0, len(rows), 8)]
+    lock = Lock()
+    pending, stop = Event(), Event()
+    lines = 0
+
+    def writer():
+        nonlocal lines
+        deadline = perf_counter() + 20
+        try:
+            while perf_counter() < deadline:
+                for batch in batches:
+                    if stop.is_set():
+                        return
+                    with lock:
+                        write(batch)
+                        lines += 8
+                    if pending.is_set():
+                        sleep(0)  # Let the reader acquire the lock between complete batches.
+        finally:
+            stop.set()
+
+    thread = Thread(target=writer)
+    thread.start()
+    try:
+        for i in LOADED_FRAMES:
+            right_arrow()
+            received = perf_counter()
+            pending.set()
+            with lock:
+                if stop.is_set():
+                    raise RuntimeError("Continuous output ended before the last key")
+                write(marks[i])
+                print(i, received, perf_counter(), lines, file=events)
+            pending.clear()
+    finally:
+        stop.set()
+        thread.join()
+
+
 def probe(folder):
     """Run inside the test shell. The controller only advances on a matching frame."""
-    screens, batches = workload(*GRID)
+    loaded = (folder / "loaded").exists()
+    if not loaded:
+        screens, batches = workload(*GRID)
     marks = [marker(*GRID, i) for i in range(REWRITES.stop)]
 
     def gate(i):
@@ -310,8 +369,12 @@ def probe(folder):
         print(os.getpid(), cols, rows, file=events)
         if (cols, rows) != GRID:
             return
-        write(b"\033[?25l\033[2J\033[H" + (b"" if os.name == "nt" else b"\033[?1004h"))
+        write(b"\033[?25l\033[2J\033[H" + (b"" if os.name == "nt" or loaded else b"\033[?1004h"))
         stamp(1, perf_counter())
+        if loaded:
+            loaded_keys(marks, events)
+            gate(LOADED_FRAMES.stop)
+            return
         for i in KEY_FRAMES:
             right_arrow()
             stamp(i, perf_counter())
@@ -347,6 +410,8 @@ def run_once(platform, name, exe, backend, folder):
 
     prompt = "\0337" + marker(*GRID, 0).decode() + "\0338"
     events = folder / "events"
+    loaded = (folder / "loaded").exists()
+    counts = []
 
     def event(i):
         if not events.exists():
@@ -367,17 +432,23 @@ def run_once(platform, name, exe, backend, folder):
             start = perf_counter()
             (folder / str(i)).touch()
         end = seen(i, start)
-        index, received, written = wait_for(lambda: event(i), "Missing workload timestamp")
+        index, received, written, *extra = wait_for(lambda: event(i), "Missing workload timestamp")
         received, written = float(received), float(written)
         if int(index) != i or not start <= received < end or written < received:
             raise RuntimeError("Mismatched input or frame timestamp")
         if send:
             delivery.append((received - start) * 1000)
+        if loaded:
+            if len(extra) != 1 or int(extra[0]) <= (counts[-1][1] if counts else 0) or (
+                    counts and written <= counts[-1][0]):
+                raise RuntimeError("No continuous output between keystrokes")
+            counts.append((written, int(extra[0])))
         # Input starts at dispatch. Printing starts at the child's first write.
         return (end - (start if send else received)) * 1000
 
     # GNOME's focused-window stream would attach to the preceding window if
     # the shell starts before the compositor maps the new terminal.
+    capture = getattr(platform, "capture", frame_capture.capture)
     gnome = sys.platform == "linux" and "GNOME" in os.getenv("XDG_CURRENT_DESKTOP", "").upper()
     with ExitStack() as launch:
         with (frame_capture.capture(monitor=True) if gnome else nullcontext()) as desktop:
@@ -386,11 +457,12 @@ def run_once(platform, name, exe, backend, folder):
             first = desktop(0, started) if desktop else None
         if first:
             sleep(.15)  # Give Mutter time to focus the new window before binding to it.
-        with frame_capture.capture(hwnd) as seen:
+        with capture(hwnd) as seen:
             bound = seen(0, started)
             first = first or bound
             sleep(max(0, first + .8 - perf_counter()))
-            idle = private_ram(pid, shell)
+            if not loaded:
+                idle = private_ram(pid, shell)
             launched = perf_counter()
             with keyboard() as send:
                 child, cols, rows = map(int, wait_for(lambda: event(0), "Test program did not start"))
@@ -401,14 +473,20 @@ def run_once(platform, name, exe, backend, folder):
                     raise RuntimeError("Test process is outside the terminal")
                 seen(1, launched)
                 delivery = []
-                keys = [measure(i, send) for i in KEY_FRAMES]
+                keys = [measure(i, send) for i in (LOADED_FRAMES if loaded else KEY_FRAMES)]
+            if loaded:
+                (folder / str(LOADED_FRAMES.stop)).touch()
+                start, first_count = counts[WARMUP_EVENTS]
+                end, last_count = counts[-1]
+                return dict(keys_ms=keys, delivery_ms=delivery, lines=last_count - first_count,
+                            seconds=end - start, lines_per_second=(last_count - first_count) / (end - start))
             printed = measure(LOG_FRAME)
             frames = [measure(i) for i in REWRITES]
             sleep(1)
             after = private_ram(pid, shell)
         (folder / str(REWRITES.stop)).touch()
         return dict(first_ms=(first - started) * 1000, idle_mib=idle, after_mib=after,
-                    input_ms=median(keys[2:]), print_ms=printed, rewrite_ms=median(frames[2:]),
+                    input_ms=median(keys[WARMUP_EVENTS:]), print_ms=printed, rewrite_ms=median(frames[WARMUP_EVENTS:]),
                     keys_ms=keys, frames_ms=frames, delivery_ms=delivery)
 
 
@@ -427,6 +505,27 @@ def report(results, best):
         print("| " + APPS[name] + " | " + " | ".join(cells) + " |")
 
 
+def report_latency(results, loaded=False):
+    # Pair each dispatch with its own response before computing quantiles.
+    # The gap includes the child's response, rendering, presentation and capture.
+    print("\nPooled keys" + (" during continuous output" if loaded else "") + " (ms, median / p95):\n")
+    print("| Terminal | Keys | Dispatch to child | Child to capture | Dispatch to capture |" +
+          (" Median lines/s |" if loaded else ""))
+    print("|:--|--:|--:|--:|--:|" + ("--:|" if loaded else ""))
+    for name, runs in results.items():
+        pairs = [(run["delivery_ms"][i], run["keys_ms"][i]) for run in runs
+                 for i in range(WARMUP_EVENTS, len(LOADED_FRAMES if loaded else KEY_FRAMES))]
+        values = ([d for d, _ in pairs], [k - d for d, k in pairs], [k for _, k in pairs])
+        cells = []
+        for series in values:
+            series.sort()
+            p95 = series[(95 * len(series) - 1) // 100]
+            cells.append(f"{median(series):.3f} / {p95:.3f}")
+        if loaded:
+            cells.append(f"{median(run['lines_per_second'] for run in runs):,.0f}")
+        print(f"| {APPS[name]} | {len(pairs)} | " + " | ".join(cells) + " |")
+
+
 def main():
     if len(sys.argv) == 1:
         return interactive()
@@ -436,11 +535,21 @@ def main():
     for name in APPS:
         parser.add_argument("--" + name, dest=name, nargs="?", const="", metavar="EXE")
     parser.add_argument("--backend", choices=["auto", "x11", "wayland"], default="auto")
+    parser.add_argument("--virtual", action="store_true", help="use a private Linux display for paired comparisons")
     parser.add_argument("--rounds", type=int, default=10, help="scored launches per terminal, plus one warm-up")
     parser.add_argument("--best", action="store_true", help="show best per metric instead of medians")
+    parser.add_argument("--latency", action="store_true", help="also show median and p95 for all scored keys")
+    parser.add_argument("--loaded", action="store_true", help="measure input and line rate during continuous output")
     parser.add_argument("--json", type=Path, metavar="FILE", help="save individual measurements")
     args = parser.parse_args()
     names = [n for n in APPS if vars(args)[n] is not None]
+    if "baseline" in names and not args.baseline:
+        parser.error("Supply the original Torden executable after --baseline.")
+    if args.loaded and args.best:
+        parser.error("--loaded reports pooled keys and median throughput; remove --best.")
+    if args.virtual and (sys.platform != "linux" or args.backend == "auto" or
+                         set(names) - {"baseline", "torden"}):
+        parser.error("--virtual requires Linux, --backend x11 or wayland, and Torden builds only.")
     if not names or args.rounds < 1:
         parser.error("Select at least one terminal and a positive number of rounds.")
     from importlib import import_module
@@ -458,14 +567,21 @@ def main():
             parser.error(f"Cannot find {APPS[name]}. Supply --{name} /path/to/executable.")
         programs[name] = exe
     results = {name: [] for name in names}
-    print(f"120x30, JetBrains Mono 12 pt, {'best' if args.best else 'median'} of {args.rounds}", file=sys.stderr)
+    mode = "continuous output" if args.loaded else "best" if args.best else "median"
+    print(f"120x30, JetBrains Mono 12 pt, {mode}, {args.rounds} rounds", file=sys.stderr)
     # Private profiles survive the warm-up so font and shader caches can settle.
-    with TemporaryDirectory(prefix="torden-bench-") as tmp:
+    with TemporaryDirectory(prefix="torden-bench-") as tmp, ExitStack() as stack:
+        if args.virtual:
+            package = f"{__package__}." if __package__ else ""
+            virtual = import_module(package + "benchmark_virtual")
+            platform = stack.enter_context(virtual.desktop(Path(tmp), args.backend, platform))
         for i in range(args.rounds + 1):
             for name in names:
                 print(f"{i or 'Warm-up'}: {APPS[name]}", file=sys.stderr, flush=True)
                 folder = Path(tmp) / name / str(i)
                 folder.mkdir(parents=True)
+                if args.loaded:
+                    (folder / "loaded").touch()
                 try:
                     sample = run_once(platform, name, programs[name], args.backend, folder)
                 except (RuntimeError, OSError) as exc:
@@ -475,7 +591,10 @@ def main():
                     if args.json:
                         args.json.write_text(json.dumps(results, indent=2), encoding="utf8")
             names = names[1:] + names[:1]
-    report(results, args.best)
+    if not args.loaded:
+        report(results, args.best)
+    if args.latency or args.loaded:
+        report_latency(results, args.loaded)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,4 @@
 #include <windows.h>
-#include <commctrl.h>
 #include <conpty.h>
 #include <wchar.h>
 #include "torden.h"
@@ -27,9 +26,12 @@ static void add_executable(Shells *shells, const char *name, const wchar_t *path
           (path[0] == L'\\' && path[1] == L'\\'))) return;
     DWORD attributes = GetFileAttributesW(path);
     if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return;
-    char *utf8 = SDL_iconv_wchar_utf8(path);
+    int n = WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,path,-1,NULL,0,NULL,NULL);
+    char *utf8 = n ? malloc(n) : NULL;
+    if (!utf8) return;
+    WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,path,-1,utf8,n,NULL,NULL);
     shell_add(shells,name,utf8,args);
-    SDL_free(utf8);
+    free(utf8);
 }
 
 // SHELL can be a name or a Windows/MSYS path. Match it to a detected
@@ -45,8 +47,8 @@ static void prefer_shell(Shells *shells, const char *value)
         const char *exe = strrchr(shells->items[i].path,'\\');
         if (!exe) continue;
         ++exe;
-        if (!SDL_strcasecmp(exe,name) ||
-            (strlen(exe) == len+4 && !SDL_strncasecmp(exe,name,len) && !SDL_strcasecmp(exe+len,".exe"))) {
+        if (!strcasecmp(exe,name) ||
+            (strlen(exe) == len+4 && !strncasecmp(exe,name,len) && !strcasecmp(exe+len,".exe"))) {
             shells->automatic = i;
             return;
         }
@@ -89,7 +91,7 @@ void system_shells(Shells *shells)
 
     // ComSpec normally points to cmd.exe even on PowerShell desktops.
     // With no interactive preference, keep Torden's PowerShell-first order.
-    prefer_shell(shells,SDL_getenv("SHELL"));
+    prefer_shell(shells,getenv("SHELL"));
 }
 
 bool host_open(GridSize size, const Shell *selected, const char *directory)
@@ -108,7 +110,7 @@ bool host_open(GridSize size, const Shell *selected, const char *directory)
     close_handle(&write_end);
     si.StartupInfo.cb = sizeof(si);
     InitializeProcThreadAttributeList(NULL, 1, 0, &bytes);
-    si.lpAttributeList = SDL_malloc(bytes);
+    si.lpAttributeList = malloc(bytes);
     if (!si.lpAttributeList || !InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &bytes)) goto done;
     initialized = true;
     if (!UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
@@ -130,9 +132,9 @@ bool host_open(GridSize size, const Shell *selected, const char *directory)
     ConptyReleasePseudoConsole(host.console);
     ok = true;
 done:
-    if (!ok) SDL_SetError("Could not start the Windows shell (error %lu).", GetLastError());
+    if (!ok) app_error("Could not start the Windows shell (error %lu).", GetLastError());
     if (initialized) DeleteProcThreadAttributeList(si.lpAttributeList);
-    SDL_free(si.lpAttributeList);
+    free(si.lpAttributeList);
     close_handle(&read_end);
     close_handle(&write_end);
     if (!ok) host_close();
@@ -146,7 +148,7 @@ static int cursor_sync(const uint8_t *s, int len)
 {
     if (len < 2) return 0;
     if (s[1] != '[') return -1;
-    if (!memcmp(s,"\033[6n",SDL_min(len,4))) return len < 4 ? 0 : 4;
+    if (!memcmp(s,"\033[6n",MIN(len,4))) return len < 4 ? 0 : 4;
     if (!host.awaiting_position) return -1;
     int i = 2;
     for (int field=0; field<2; ++field) {
@@ -242,50 +244,6 @@ void host_close(void)
     close_handle(&host.output);
 }
 
-// Limit capture to a real left-button selection in this window. Cancel it
-// synchronously even if a release is lost while switching applications.
-static HWND window;
-static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
-                                    UINT_PTR id, DWORD_PTR ref)
-{
-    App *a = (App *)ref;
-    // Captured moves can be outside the client rectangle. Use the button
-    // state attached to this message rather than SDL's later global sample.
-    if (msg == WM_MOUSEMOVE && (wp & MK_LBUTTON) && GetCapture() == hwnd && a->term.selecting) {
-        SDL_Event move = { .type = SDL_EVENT_MOUSE_MOTION };
-        move.motion.windowID = SDL_GetWindowID(a->window);
-        move.motion.state = SDL_BUTTON_LMASK;
-        move.motion.x = (float)(short)LOWORD(lp);
-        move.motion.y = (float)(short)HIWORD(lp);
-        SDL_PushEvent(&move);
-        return 0;
-    }
-    if ((msg == WM_MOUSEMOVE && !(wp & MK_LBUTTON)) || msg == WM_LBUTTONUP ||
-        msg == WM_CANCELMODE || msg == WM_KILLFOCUS ||
-        (msg == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE) ||
-        (msg == WM_KEYDOWN && wp == VK_ESCAPE)) {
-        if (GetCapture() == hwnd) ReleaseCapture();
-    }
-    if (msg == WM_CAPTURECHANGED && (HWND)lp != hwnd && a->term.selecting) {
-        SDL_Event cancel = { .type = SDL_EVENT_USER + 1 };
-        SDL_PushEvent(&cancel);
-    }
-    if (msg == WM_NCDESTROY) RemoveWindowSubclass(hwnd, window_proc, id);
-    return DefSubclassProc(hwnd, msg, wp, lp);
-}
-
-void host_window(App *a)
-{
-    window = SDL_GetPointerProperty(SDL_GetWindowProperties(a->window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
-    SetWindowSubclass(window, window_proc, 1, (DWORD_PTR)a);
-}
-
-void host_capture(bool capture)
-{
-    if (capture) SetCapture(window);
-    else if (GetCapture() == window) ReleaseCapture();
-}
-
 static int CALLBACK add_family(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM param)
 {
     if ((type & TRUETYPE_FONTTYPE) && lf->lfFaceName[0] != L'@') {
@@ -316,10 +274,10 @@ Face system_face(const char *name, float size, int style, bool ligatures)
     HGDIOBJ old = SelectObject(dc, font);
     DWORD size_bytes = GetFontData(dc, 0, 0, NULL, 0);
     if (size_bytes && size_bytes != GDI_ERROR) {
-        void *data = SDL_malloc(size_bytes);
+        void *data = malloc(size_bytes);
         if (data && GetFontData(dc, 0, 0, data, size_bytes) == size_bytes)
             result = font_memory(data,size_bytes,size,0,ligatures);
-        else SDL_free(data);
+        else free(data);
     }
     SelectObject(dc, old);
     DeleteObject(font);
