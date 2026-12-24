@@ -240,7 +240,7 @@ static void keyboard(App *a, const fj_key_event *e, bool forward)
             return;
         }
         if (shift && (e->key == FJ_SPECIAL(FJ_SCAN_PAGEUP) || e->key == FJ_SPECIAL(FJ_SCAN_PAGEDOWN))) {
-            terminal_scroll(a,(e->key == FJ_SPECIAL(FJ_SCAN_PAGEUP) ? -1 : 1) * (t->rows-1));
+            terminal_scroll(a,(e->key == FJ_SPECIAL(FJ_SCAN_PAGEUP) ? -1 : 1) * (t->size.rows-1));
             return;
         }
     }
@@ -288,8 +288,8 @@ static bool grid_ref(App *a, int x, int y, GhosttyGridRef *ref)
 static void selection(App *a, int clicks)
 {
     Terminal *t = &a->term;
-    int col = CLAMP((a->mx-t->x)/a->fonts.cw,0,t->cols-1);
-    int row = CLAMP((a->my-t->y)/a->fonts.ch,0,t->rows-1);
+    int col = CLAMP((a->mx-t->x)/a->fonts.cw,0,MIN(t->cols,t->size.cols)-1);
+    int row = CLAMP((a->my-t->y)/a->fonts.ch,0,MIN(t->rows,t->size.rows)-1);
     GhosttySelection sel = {0};
     if (!grid_ref(a,col,row,&sel.end)) return;
     if (clicks) {

@@ -96,8 +96,10 @@ static void live_resize(fj_window *window, void *user)
     (void)window;
     App *a = user;
     if (!a->running) return;
-    sync_size(a);
+    // Output queued during the native drag was written for the previous size.
     pty_drain(a,false);
+    if (!a->running) return;
+    sync_size(a);
     present(a,false);
 }
 
@@ -150,7 +152,7 @@ static bool init(App *a, const char *directory)
         return app_error("Cannot load JetBrains Mono.");
     if (!terminal_init(a)) return false;
     a->shells.active = shell_index(&a->shells);
-    if (!pty_open(a->events,grid_size(a),&a->shells.items[a->shells.active],directory)) return false;
+    if (!pty_open(a->events,a->term.size,&a->shells.items[a->shells.active],directory)) return false;
     a->running = a->dirty = true;
     fj_show(a->window,true);
     return true;

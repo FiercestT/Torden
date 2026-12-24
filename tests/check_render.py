@@ -97,6 +97,28 @@ def probe():
         Path(f"{i}.elapsed").write_text(str(perf_counter() - start))
     bench.wait_for(Path("clear").exists, "waiting for a standalone clear")
     bench.write(b"\033[2J\033[H")
+    # A TUI can see both resizes in one iteration and only send a small edit
+    # for the final size. Synchronize via files so the PTY stays quiet.
+    bench.wait_for(Path("resize").exists, "waiting for resize test")
+    bench.write(b"\033[48;2;0;0;255m\033[2J\033[1;1H\033[48;2;0;255;0m \033[0m")
+    bench.wait_for(lambda: os.get_terminal_size() == (80, 20), "first shrink")
+    Path("small").touch()
+    bench.wait_for(lambda: os.get_terminal_size() == bench.GRID, "return to original size")
+    bench.write(b"\033[5;5H\033[48;2;255;0;0m \033[0m")
+    bench.wait_for(lambda: os.get_terminal_size() == (80, 20), "second shrink")
+    # A real resize must take effect before the first cursor-addressed write.
+    bench.write(b"\033[999;999H\033[48;2;255;0;0m \033[0m")
+    # Clients using mode 2048 can wait for the report before writing again.
+    def expect_size(expected):
+        reply = b"".join(os.read(0, 1) for _ in expected)
+        assert reply == expected, reply
+
+    with bench.raw_input():
+        bench.write(b"\033[?2048h")
+        expect_size(b"\033[48;20;80;440;800t")
+        Path("reports").touch()
+        expect_size(b"\033[48;15;60;330;600t")
+        bench.write(b"\033[?2048l")
     bench.wait_for(Path("done").exists, "waiting for frame checks")
 
 
@@ -192,11 +214,33 @@ def check(backend, exe):
                 assert all(fast), "no consecutive writes inside the clear deadline"
                 (home / "clear").touch()
                 bench.wait_for(lambda: sample() == bg, "standalone clear was lost", 1)
+
+                def pixel(col, row):
+                    image = window.get_image(12 + col*10, 35 + row*22, 1, 1, X.ZPixmap, 0xffffffff)
+                    return tuple(image.data[2::-1])
+
+                def resize(width, height):
+                    window.configure(width=width, height=height)
+                    desktop.connection.sync()
+
+                (home / "resize").touch()
+                bench.wait_for(lambda: pixel(0, 0) == (0, 255, 0), "initial alternate screen")
+                assert pixel(119, 29) == (0, 0, 255), "missing original bottom right"
+                resize(830, 482)
+                bench.wait_for((home / "small").exists, "PTY did not shrink")
+                resize(1230, 722)
+                bench.wait_for(lambda: pixel(4, 4) == (255, 0, 0), "missing partial update")
+                assert pixel(0, 0) == (0, 255, 0), "resize shifted the first row"
+                assert pixel(119, 29) == (0, 0, 255), "resize lost untouched cells"
+                resize(830, 482)
+                bench.wait_for(lambda: pixel(79, 19) == (255, 0, 0), "cursor missed new bottom right")
+                bench.wait_for((home / "reports").exists, "in-band size reports were not enabled")
+                resize(630, 372)
                 (home / "done").touch()
                 result = proc.wait(5)
                 assert result == 0
                 print(f"{backend}: backgrounds, decorations, caret, glyphs, images, synchronized output, "
-                      f"sparse edits, {sum(fast)} split repaints and standalone clear OK")
+                      f"sparse edits, {sum(fast)} split repaints, standalone clear and resizing OK")
         finally:
             benchmark_virtual.stop(proc)
 

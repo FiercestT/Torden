@@ -125,6 +125,8 @@ typedef struct {
     bool pending;
 } Hover;
 
+typedef struct { int cols, rows, width, height; } GridSize;
+
 typedef struct {
     GhosttyTerminal vt;
     GhosttyRenderState state;
@@ -143,7 +145,9 @@ typedef struct {
     uint64_t bulk_until;
 #endif
     uint64_t clear_until_ns;
-    int cols, rows, x, y;
+    GridSize size; // Current PTY and mouse geometry.
+    int cols, rows; // Dimensions of the cells held by the VT.
+    int x, y;
     int anchor_x, anchor_y;
     char title[1024 + 1]; // libghostty-vt caps OSC 0/2 titles at 1024 bytes.
     bool selecting, moved, focused, title_pending, had_images;
@@ -290,6 +294,7 @@ bool terminal_init(App *a);
 void terminal_update_title(App *a);
 void terminal_free(App *a);
 void terminal_resize(App *a);
+void terminal_write(App *a, const uint8_t *data, size_t len);
 void terminal_theme(App *a);
 bool terminal_update(App *a);
 bool terminal_draw(App *a, Damage *damage);
@@ -307,13 +312,6 @@ typedef struct Placements Placements;
 Placements *image_placements(App *a);
 void draw_images(App *a, Placements *list, GhosttyImageLayer layer);
 void images_finish(Terminal *t, Placements *list);
-
-typedef struct { int cols, rows, width, height; } GridSize;
-static inline GridSize grid_size(const App *a)
-{
-    int cols = a->term.cols, rows = a->term.rows;
-    return (GridSize){cols,rows,cols*a->fonts.cw,rows*a->fonts.ch};
-}
 
 void shell_add(Shells *shells, const char *name, const char *path, const char *args);
 void shells_destroy(Shells *shells);

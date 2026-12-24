@@ -215,7 +215,7 @@ bool pty_drain(App *a, bool pending_bulk)
         unlock();
         if (ended) a->running = false;
         if (!p) return bytes >= 8192 || (pending_bulk && bytes != 0);
-        ghostty_terminal_vt_write(a->term.vt, p->data, p->len);
+        terminal_write(a,p->data,p->len);
         bytes += p->len;
         free(p);
         a->dirty = true;
